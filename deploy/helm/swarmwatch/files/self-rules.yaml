@@ -1,0 +1,41 @@
+- alert: SwarmwatchBackupStale
+  expr: "time() - swarmwatch_backup_last_success_timestamp_seconds > 2 * swarmwatch_backup_interval_seconds"
+  for: 15m
+  labels:
+    severity: warning
+  annotations:
+    summary: "No successful swarmwatch backup for over two backup intervals"
+- alert: SwarmwatchBackupFailing
+  expr: "increase(swarmwatch_backup_failures_total[1h]) > 0"
+  labels:
+    severity: warning
+  annotations:
+    summary: "swarmwatch backups failed in the last hour (see the server log)"
+- alert: SwarmwatchDiskLow
+  expr: "swarmwatch_disk_low == 1"
+  for: 1m
+  labels:
+    severity: critical
+  annotations:
+    summary: "swarmwatch is refusing ingest: the data volume is nearly full (senders are retrying)"
+- alert: SwarmwatchDiskFilling
+  expr: "swarmwatch_disk_free_bytes / swarmwatch_disk_total_bytes < 0.15"
+  for: 15m
+  labels:
+    severity: warning
+  annotations:
+    summary: "swarmwatch data volume under 15% free: {{ $value | humanizePercentage }}"
+- alert: SwarmwatchIngestRefused
+  expr: "sum by (reason) (rate(swarmwatch_ingest_requests_rejected_total{reason=~\"overloaded|disk_low|store_error\"}[5m])) > 0"
+  for: 10m
+  labels:
+    severity: warning
+  annotations:
+    summary: "swarmwatch is refusing OTLP ingest ({{ $labels.reason }}); senders retry but may fall behind"
+- alert: SwarmwatchAssemblyLagging
+  expr: "swarmwatch_assembly_lag_seconds > 300"
+  for: 10m
+  labels:
+    severity: warning
+  annotations:
+    summary: "swarmwatch run-graph assembly is over 5 minutes behind"

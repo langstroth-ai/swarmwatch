@@ -1,0 +1,19 @@
+# Scenario team-oidc: a team with an OIDC provider (Pocket ID, Dex,
+# Keycloak, Google...). Not installable alone: a human supplies the issuer,
+# client id, redirect URL, group mapping, the issuer egress rule and the
+# Ingress (host + TLS) in an overlay passed with --values, and creates the
+# swarmwatch-oidc Secret (key client-secret) themselves. See
+# deploy/scenarios/team-oidc.overlay.example.yaml.
+ingest:
+  token:
+    existingSecret: swarmwatch-ingest
+salt:
+  existingSecret: swarmwatch-salt
+auth:
+  mode: oidc
+  oidc:
+    clientSecret:
+      existingSecret: swarmwatch-oidc
+      existingSecretKey: client-secret
+backup:
+  enabled: true

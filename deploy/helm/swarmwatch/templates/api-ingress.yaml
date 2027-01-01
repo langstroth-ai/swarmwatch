@@ -1,0 +1,35 @@
+{{- include "swarmwatch.authChecks" . }}
+{{- if .Values.api.ingress.enabled }}
+{{- $fullname := include "swarmwatch.fullname" . -}}
+# The API/UI behind an Ingress: only with auth.mode token, oidc or proxy and
+# TLS (both enforced by swarmwatch.authChecks).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}-api
+  labels:
+    {{- include "swarmwatch.labels" . | nindent 4 }}
+  {{- with .Values.api.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.api.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    {{- toYaml .Values.api.ingress.tls | nindent 4 }}
+  rules:
+    {{- range .Values.api.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-api
+                port:
+                  name: api
+    {{- end }}
+{{- end }}

@@ -1,0 +1,67 @@
+BACKUP AND RESTORE
+
+What to keep: the data directory (default ~/.swarmwatch, or -data-dir /
+SWARMWATCH_DATA_DIR) holds the database (swarmwatch.db, plus its WAL
+files while serve runs) and the salt (salt). The salt keys every identity
+hash in the database: a database without its salt still opens, but new
+hashes no longer join old ones. Back up both together; the backup command
+always does.
+
+A backup is a directory swarmwatch-<UTC time>/ holding a consistent snapshot
+(swarmwatch.db, via VACUUM INTO), the salt and manifest.json (time, version,
+schema, size, SHA-256). It is written under a temporary name and renamed, so
+a directory with a manifest is complete. Backups contain the salt and every
+hashed identity: protect them like the data directory.
+
+ONE-OFF BACKUP (safe while serve runs)
+  swarmwatch backup -out /var/backups/swarmwatch -keep 7
+  -keep N deletes all but the newest N backups in -out. Use -data-dir (and
+  -salt-file if serve uses one) to point at the instance's data.
+
+SCHEDULED BACKUPS (inside serve)
+  swarmwatch serve -backup-dir /var/backups/swarmwatch -backup-interval 6h -backup-keep 7
+  (or SWARMWATCH_BACKUP_DIR). The interval counts from the newest backup
+  already there, so restarts do not reset it. A backup is skipped, and
+  logged, when the backup volume lacks room. /metrics reports the newest
+  backup's age, and 'swarmwatch alerts rules' includes a stale-backup rule.
+  Put -backup-dir on a different disk from the data directory, and copy it
+  off the machine (rsync, rclone, restic) for disasters.
+
+BEFORE A SCHEMA MIGRATION
+  serve writes <db>.pre-migrate-*.db next to the database before applying
+  a migration (-no-pre-migration-backup turns that off), and refuses a
+  database whose schema is newer than the binary (downgrade = restore).
+
+VERIFY A BACKUP (no changes)
+  swarmwatch restore -from /var/backups/swarmwatch -verify
+  Checks the manifest checksum, the database's integrity and that the salt
+  matches the database. -from takes one backup or a directory of backups
+  (the newest is used).
+
+RESTORE (serve stopped)
+  # systemd: sudo systemctl stop swarmwatch ; docker: docker stop swarmwatch
+  swarmwatch restore -from /var/backups/swarmwatch -data-dir /var/lib/swarmwatch -force
+  # then start serve again and check: swarmwatch verify -wait 30s --json
+  restore refuses while serve holds the data directory (it is locked), and
+  refuses to replace an existing database without -force; the old database
+  and salt are moved aside (paths printed as "kept ..."), never deleted.
+  It writes the backup's salt to <data-dir>/salt. Run it as the user that
+  owns the data directory (e.g. sudo -u swarmwatch). -once ID restores only
+  if no restore with that id happened in this data directory before (for
+  init containers, so a pod restart does not restore again).
+
+THE SALT
+  Default: <data-dir>/salt, created on first start (32 hex characters; a
+  salt shorter than 16 characters is refused). -salt-file FILE
+  (SWARMWATCH_SALT_FILE) reads it from elsewhere, e.g. a mounted Kubernetes
+  Secret, so it survives losing the data volume; that file is never created
+  or changed by swarmwatch, so after a restore it must hold the backup's
+  salt. serve refuses to start when the salt differs from the one the
+  database was written with. -allow-salt-change starts anyway: hashes
+  before and after will not join. Never change or regenerate the salt
+  without meaning to; it cannot be recovered from the database.
+
+Kubernetes: chart values backup.enabled (scheduled backups to their own
+PVC), backup.restoreFrom + backup.restoreId (an init container restores
+once per id before the server starts) and backup.offsite (an rclone copy
+CronJob); see helm show values.

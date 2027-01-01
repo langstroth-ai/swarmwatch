@@ -1,0 +1,192 @@
+{
+  "anchor": "2026-11-01T12:00:00Z",
+  "plan_account": "Claude Max (demo)",
+  "plan_samples": [
+    {
+      "time": "2026-11-01T07:20:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030b-0000-4000-8000-00000000000b",
+      "window": "five_hour",
+      "used_ratio": 0.12,
+      "resets_at": "2026-11-01T12:20:00Z"
+    },
+    {
+      "time": "2026-11-01T07:20:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030b-0000-4000-8000-00000000000b",
+      "window": "seven_day",
+      "used_ratio": 0.335,
+      "resets_at": "2026-11-04T17:00:00Z"
+    },
+    {
+      "time": "2026-11-01T08:10:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030a-0000-4000-8000-00000000000a",
+      "window": "five_hour",
+      "used_ratio": 0.26,
+      "resets_at": "2026-11-01T12:20:00Z"
+    },
+    {
+      "time": "2026-11-01T08:10:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030a-0000-4000-8000-00000000000a",
+      "window": "seven_day",
+      "used_ratio": 0.3358333333333334,
+      "resets_at": "2026-11-04T17:00:00Z"
+    },
+    {
+      "time": "2026-11-01T09:10:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de400309-0000-4000-8000-000000000009",
+      "window": "five_hour",
+      "used_ratio": 0.41,
+      "resets_at": "2026-11-01T12:20:00Z"
+    },
+    {
+      "time": "2026-11-01T09:10:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de400309-0000-4000-8000-000000000009",
+      "window": "seven_day",
+      "used_ratio": 0.33666666666666667,
+      "resets_at": "2026-11-04T17:00:00Z"
+    },
+    {
+      "time": "2026-11-01T10:00:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030b-0000-4000-8000-00000000000b",
+      "window": "five_hour",
+      "used_ratio": 0.55,
+      "resets_at": "2026-11-01T12:20:00Z"
+    },
+    {
+      "time": "2026-11-01T10:00:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030b-0000-4000-8000-00000000000b",
+      "window": "seven_day",
+      "used_ratio": 0.3375,
+      "resets_at": "2026-11-04T17:00:00Z"
+    },
+    {
+      "time": "2026-11-01T10:45:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030a-0000-4000-8000-00000000000a",
+      "window": "five_hour",
+      "used_ratio": 0.66,
+      "resets_at": "2026-11-01T12:20:00Z"
+    },
+    {
+      "time": "2026-11-01T10:45:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030a-0000-4000-8000-00000000000a",
+      "window": "seven_day",
+      "used_ratio": 0.3383333333333334,
+      "resets_at": "2026-11-04T17:00:00Z"
+    },
+    {
+      "time": "2026-11-01T11:25:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de400309-0000-4000-8000-000000000009",
+      "window": "five_hour",
+      "used_ratio": 0.74,
+      "resets_at": "2026-11-01T12:20:00Z"
+    },
+    {
+      "time": "2026-11-01T11:25:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de400309-0000-4000-8000-000000000009",
+      "window": "seven_day",
+      "used_ratio": 0.33916666666666667,
+      "resets_at": "2026-11-04T17:00:00Z"
+    },
+    {
+      "time": "2026-11-01T11:55:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030b-0000-4000-8000-00000000000b",
+      "window": "five_hour",
+      "used_ratio": 0.81,
+      "resets_at": "2026-11-01T12:20:00Z"
+    },
+    {
+      "time": "2026-11-01T11:55:00Z",
+      "source": "statusline",
+      "runtime": "claude-code",
+      "session_id": "de40030b-0000-4000-8000-00000000000b",
+      "window": "seven_day",
+      "used_ratio": 0.34,
+      "resets_at": "2026-11-04T17:00:00Z"
+    }
+  ],
+  "alerts": [
+    {
+      "id": "demo-alert-0001",
+      "rule": "agent-error-rate",
+      "severity": "warning",
+      "labels": {
+        "agent": "tester (demo-swarm)"
+      },
+      "state": "resolved",
+      "value": 0.33,
+      "threshold": 0.25,
+      "summary": "tester (demo-swarm): 33% of turns ended in error over 1h",
+      "since": "2026-10-31T09:58:00Z",
+      "fired_at": "2026-10-31T10:00:00Z",
+      "resolved": "2026-10-31T11:00:00Z",
+      "last_eval": "2026-10-31T11:00:00Z"
+    }
+  ],
+  "alert_history": [
+    {
+      "alert_id": "demo-alert-0001",
+      "rule": "agent-error-rate",
+      "severity": "warning",
+      "labels": {
+        "agent": "tester (demo-swarm)"
+      },
+      "state": "pending",
+      "value": 0.33,
+      "summary": "tester (demo-swarm): 33% of turns ended in error over 1h",
+      "at": "2026-10-31T09:58:00Z"
+    },
+    {
+      "alert_id": "demo-alert-0001",
+      "rule": "agent-error-rate",
+      "severity": "warning",
+      "labels": {
+        "agent": "tester (demo-swarm)"
+      },
+      "state": "firing",
+      "value": 0.33,
+      "summary": "tester (demo-swarm): 33% of turns ended in error over 1h",
+      "at": "2026-10-31T10:00:00Z"
+    },
+    {
+      "alert_id": "demo-alert-0001",
+      "rule": "agent-error-rate",
+      "severity": "warning",
+      "labels": {
+        "agent": "tester (demo-swarm)"
+      },
+      "state": "resolved",
+      "value": 0.33,
+      "summary": "tester (demo-swarm): 33% of turns ended in error over 1h",
+      "at": "2026-10-31T11:00:00Z"
+    }
+  ],
+  "hosts": [
+    "desk-gpu",
+    "sff-node"
+  ]
+}

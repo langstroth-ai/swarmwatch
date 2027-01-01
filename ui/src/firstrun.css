@@ -1,0 +1,46 @@
+/* First run and demo (firstrun.tsx): copyable commands, "Enable:" hints,
+   the welcome panel and the demo ribbon. Calm: no alarm colours, motion
+   only as a short fade, and none with prefers-reduced-motion. */
+
+.cmd { display: flex; align-items: stretch; gap: 0; max-width: 100%; margin: 4px 0; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.cmd code { flex: 1; min-width: 0; padding: 5px 8px; overflow-x: auto; white-space: pre; }
+.cmd-copy { flex: none; border: none; border-left: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 4px 10px; min-height: 30px; cursor: pointer; border-radius: 0 6px 6px 0; }
+.cmd-copy:hover { background: var(--bg); }
+
+.enable { margin: 6px 0 0; }
+.enable p { margin: 0 0 2px; }
+.enable-tag { font-weight: 600; }
+.tile .enable { padding: 0 12px; }
+
+.welcome { max-width: 820px; }
+.welcome h2 { margin-top: 2px; }
+.welcome-steps { padding-left: 20px; margin: 8px 0; }
+.welcome-steps > li { margin: 8px 0 14px; }
+.welcome-steps h3 { margin: 0 0 4px; }
+.welcome-more summary { cursor: pointer; color: var(--fg2); padding: 2px 0; }
+.welcome-demo { border-top: 1px solid var(--line); padding-top: 8px; }
+.welcome-demo p { margin: 0 0 4px; }
+.first-run { margin: 10px 0 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.first-wait { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px dotted var(--muted); }
+.first-ok { font-weight: 700; color: var(--accent); }
+.first-run a { font-weight: 600; }
+.privacy { margin: 10px 0 0; }
+
+/* A brood cell for open work with no recent activity: grey, not a failure. */
+.cell-stale { background: transparent; border: 1px dashed var(--nodata); color: var(--muted); }
+
+.demo-ribbon { position: sticky; bottom: 0; z-index: 5; background: var(--card); border-top: 1px solid var(--line); padding: 8px 16px; }
+.demo-ribbon p { margin: 0; }
+.demo-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; max-width: 1240px; margin: 0 auto; }
+.demo-tag { font-weight: 700; font-size: 12px; letter-spacing: 0.03em; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); }
+.demo-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.demo-btn { min-height: 30px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; }
+.demo-btn:hover { background: var(--bg); }
+.demo-connect { max-width: 1240px; margin: 6px auto 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .first-run, .demo-connect { animation: fr-fade 160ms ease-out; }
+}
+@keyframes fr-fade { from { opacity: 0; } to { opacity: 1; } }
+.empty-state { margin: 8px 0; max-width: 820px; }
+.empty-state p { margin: 0 0 4px; }

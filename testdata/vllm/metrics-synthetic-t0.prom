@@ -1,0 +1,63 @@
+# Synthetic vLLM V1 /metrics (no vLLM server in the lab yet; names from the
+# vLLM docs). Two engines of one model; histograms trimmed to sum/count and
+# a few buckets.
+# HELP vllm:num_requests_running Number of requests in model execution batches.
+# TYPE vllm:num_requests_running gauge
+vllm:num_requests_running{engine="0",model_name="qwen3-coder"} 3
+vllm:num_requests_running{engine="1",model_name="qwen3-coder"} 2
+# HELP vllm:num_requests_waiting Number of requests waiting to be processed.
+# TYPE vllm:num_requests_waiting gauge
+vllm:num_requests_waiting{engine="0",model_name="qwen3-coder"} 4
+vllm:num_requests_waiting{engine="1",model_name="qwen3-coder"} 0
+# HELP vllm:kv_cache_usage_perc KV-cache usage. 1 means 100 percent usage.
+# TYPE vllm:kv_cache_usage_perc gauge
+vllm:kv_cache_usage_perc{engine="0",model_name="qwen3-coder"} 0.6
+vllm:kv_cache_usage_perc{engine="1",model_name="qwen3-coder"} 0.3
+# HELP vllm:num_preemptions_total Cumulative number of preemption from the engine.
+# TYPE vllm:num_preemptions_total counter
+vllm:num_preemptions_total{engine="0",model_name="qwen3-coder"} 2
+vllm:num_preemptions_total{engine="1",model_name="qwen3-coder"} 0
+# HELP vllm:prompt_tokens_total Number of prefill tokens processed.
+# TYPE vllm:prompt_tokens_total counter
+vllm:prompt_tokens_total{engine="0",model_name="qwen3-coder"} 100000
+vllm:prompt_tokens_total{engine="1",model_name="qwen3-coder"} 50000
+# HELP vllm:generation_tokens_total Number of generation tokens processed.
+# TYPE vllm:generation_tokens_total counter
+vllm:generation_tokens_total{engine="0",model_name="qwen3-coder"} 20000
+vllm:generation_tokens_total{engine="1",model_name="qwen3-coder"} 10000
+# HELP vllm:prefix_cache_queries_total Prefix cache queries, in terms of number of queried tokens.
+# TYPE vllm:prefix_cache_queries_total counter
+vllm:prefix_cache_queries_total{engine="0",model_name="qwen3-coder"} 150000
+vllm:prefix_cache_queries_total{engine="1",model_name="qwen3-coder"} 50000
+# HELP vllm:prefix_cache_hits_total Prefix cache hits, in terms of number of cached tokens.
+# TYPE vllm:prefix_cache_hits_total counter
+vllm:prefix_cache_hits_total{engine="0",model_name="qwen3-coder"} 90000
+vllm:prefix_cache_hits_total{engine="1",model_name="qwen3-coder"} 10000
+# HELP vllm:spec_decode_num_draft_tokens_total Number of draft tokens.
+# TYPE vllm:spec_decode_num_draft_tokens_total counter
+vllm:spec_decode_num_draft_tokens_total{engine="0",model_name="qwen3-coder"} 8000
+vllm:spec_decode_num_draft_tokens_total{engine="1",model_name="qwen3-coder"} 2000
+# HELP vllm:spec_decode_num_accepted_tokens_total Number of accepted tokens.
+# TYPE vllm:spec_decode_num_accepted_tokens_total counter
+vllm:spec_decode_num_accepted_tokens_total{engine="0",model_name="qwen3-coder"} 5000
+vllm:spec_decode_num_accepted_tokens_total{engine="1",model_name="qwen3-coder"} 1000
+# HELP vllm:time_to_first_token_seconds Histogram of time to first token in seconds.
+# TYPE vllm:time_to_first_token_seconds histogram
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.1",model_name="qwen3-coder"} 40
+vllm:time_to_first_token_seconds_bucket{engine="0",le="+Inf",model_name="qwen3-coder"} 100
+vllm:time_to_first_token_seconds_sum{engine="0",model_name="qwen3-coder"} 25
+vllm:time_to_first_token_seconds_count{engine="0",model_name="qwen3-coder"} 100
+vllm:time_to_first_token_seconds_bucket{engine="1",le="0.1",model_name="qwen3-coder"} 20
+vllm:time_to_first_token_seconds_bucket{engine="1",le="+Inf",model_name="qwen3-coder"} 50
+vllm:time_to_first_token_seconds_sum{engine="1",model_name="qwen3-coder"} 12.5
+vllm:time_to_first_token_seconds_count{engine="1",model_name="qwen3-coder"} 50
+# HELP vllm:inter_token_latency_seconds Histogram of inter-token latency in seconds.
+# TYPE vllm:inter_token_latency_seconds histogram
+vllm:inter_token_latency_seconds_bucket{engine="0",le="+Inf",model_name="qwen3-coder"} 30000
+vllm:inter_token_latency_seconds_sum{engine="0",model_name="qwen3-coder"} 600
+vllm:inter_token_latency_seconds_count{engine="0",model_name="qwen3-coder"} 30000
+# HELP vllm:request_queue_time_seconds Histogram of time spent in WAITING phase for request.
+# TYPE vllm:request_queue_time_seconds histogram
+vllm:request_queue_time_seconds_bucket{engine="0",le="+Inf",model_name="qwen3-coder"} 150
+vllm:request_queue_time_seconds_sum{engine="0",model_name="qwen3-coder"} 30
+vllm:request_queue_time_seconds_count{engine="0",model_name="qwen3-coder"} 150

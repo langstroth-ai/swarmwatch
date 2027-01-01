@@ -1,0 +1,156 @@
+AGENTS: WHAT EACH RUNTIME SENDS AND HOW TO TURN IT ON
+
+swarmwatch receives the OpenTelemetry (OTLP) that agent runtimes already
+emit, on gRPC (default 127.0.0.1:4317) and HTTP (default 127.0.0.1:4318).
+'swarmwatch env <runtime>' prints the settings for a runtime;
+'swarmwatch wrap -- <cli>' applies them to one command, links the run to
+whatever launched it and reports how it exited. Setup patterns (one shot,
+persistent without secrets in rc files, remote hubs, Kubernetes,
+inference servers, verifying, troubleshooting): swarmwatch help connect.
+The same guide, with a table: docs/connecting-agents.md.
+
+NO CONTENT IS EVER CAPTURED
+  env never turns on prompt, response or tool-content logging (and turns
+  Gemini CLI's prompt logging off). Whatever a sender sends anyway
+  (prompts, replies, tool arguments and results, error text, file paths)
+  is dropped on ingest, before it is stored; identities (emails, account
+  and user ids, host.id) are replaced by salted hashes. Kept: names (agent,
+  tool, model, host), counts, token usage, timings, outcomes.
+
+CLAUDE CODE: metrics, logs (events) and traces; OTLP/gRPC
+  eval "$(swarmwatch env claude-code)"; claude -p "..."
+  swarmwatch wrap -- claude -p "..."
+  Sets CLAUDE_CODE_ENABLE_TELEMETRY=1, CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1
+  (traces, for exact subagent trees), OTEL_METRICS_EXPORTER, OTEL_LOGS_EXPORTER
+  and OTEL_TRACES_EXPORTER=otlp, OTEL_EXPORTER_OTLP_PROTOCOL=grpc,
+  OTEL_EXPORTER_OTLP_ENDPOINT=<-grpc>, OTEL_METRIC_EXPORT_INTERVAL=10000 and
+  OTEL_LOGS_EXPORT_INTERVAL=5000. Token: OTEL_EXPORTER_OTLP_HEADERS. Shows runs with exact
+  subagent trees, turns, model calls, tools, time blocked on you, tokens
+  and cost. Gaps: plan windows (5-hour / 7-day limits) only through the
+  status line in ~/.claude/settings.json:
+    "statusLine": {"type": "command", "command": "swarmwatch statusline"}
+  Claude Code sends no host.name of its own (see HOST NAMES).
+
+CODEX CLI: logs, traces and metrics; OTLP/HTTP protobuf; config file
+  Codex reads telemetry from the [otel] table of ~/.codex/config.toml:
+    swarmwatch env codex                                             # print the table
+    swarmwatch env -codex-config ~/.codex/config.toml codex          # print the merged file
+    swarmwatch env -codex-config ~/.codex/config.toml -write codex   # save it (.bak kept)
+  It sets exporter, trace_exporter and metrics_exporter to otlp-http at
+  <-http>/v1/logs, /v1/traces and /v1/metrics, and log_user_prompt = false.
+  Rerunning replaces those keys in place; a config that spells otel as
+  dotted keys or [otel.*] sub-tables is refused with the table to paste.
+  For one run instead, pass the same keys to codex -c, e.g.
+    codex -c 'otel.trace_exporter={ otlp-http = { endpoint = "http://127.0.0.1:4318/v1/traces", protocol = "binary" } }' exec "..."
+  Token: OTEL_EXPORTER_OTLP_HEADERS (keep it out of config.toml). Run ids,
+  the exit record and the host name come from wrap:
+    swarmwatch wrap -runtime codex -- codex exec "..."
+  Gaps: Codex sets host.name to the OS hostname itself; a lost websocket
+  ends the process without an error record (wrap reports the exit).
+
+GITHUB COPILOT CLI: traces and metrics; OTLP/HTTP
+  eval "$(swarmwatch env copilot-cli)"; copilot
+  swarmwatch wrap -- copilot          (gh-copilot is recognised too)
+  Sets COPILOT_OTEL_ENABLED=true, OTEL_EXPORTER_OTLP_ENDPOINT=<-http>,
+  OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf (Copilot's default, http/json,
+  works too; grpc is not supported). Token: OTEL_EXPORTER_OTLP_HEADERS.
+  Every variable it reads: copilot help monitoring. Gaps: no logs; a
+  default model that is configured but unavailable fails before telemetry
+  starts (nothing is sent); OTEL_EXPORTER_OTLP_CERTIFICATE with an http://
+  endpoint disables its export without a console message.
+
+GEMINI CLI: logs, metrics and traces; OTLP/gRPC
+  eval "$(swarmwatch env gemini-cli)"; gemini
+  swarmwatch wrap -runtime gemini-cli -- gemini   (not detected by name)
+  Sets GEMINI_TELEMETRY_ENABLED=true, GEMINI_TELEMETRY_TARGET=local,
+  GEMINI_TELEMETRY_OTLP_ENDPOINT=<-grpc>, GEMINI_TELEMETRY_OTLP_PROTOCOL=grpc,
+  and GEMINI_TELEMETRY_LOG_PROMPTS=false (Gemini CLI logs prompts by
+  default). Token: OTEL_EXPORTER_OTLP_HEADERS should reach its standard
+  OpenTelemetry exporters (not verified here); an OpenTelemetry Collector
+  on the same machine that adds the header always works.
+
+ANTIGRAVITY CLI (agy): no OpenTelemetry; wrap reads its output
+  swarmwatch wrap -- agy -p "..."
+  agy sends its telemetry to Google and has no OTLP exporter ('swarmwatch
+  env agy' only prints this advice). For print mode, wrap runs
+  agy --output-format stream-json, prints the text agy would have printed, and
+  sends over OTLP/HTTP (-http) one turn per prompt, each model call with
+  its input, output, thinking and cache-read tokens, and each tool step
+  (name, timing, outcome). Token: SWARMWATCH_INGEST_TOKEN or
+  SWARMWATCH_INGEST_TOKEN_FILE, else OTEL_EXPORTER_OTLP_HEADERS. If you
+  pick the format yourself: stream-json passes through byte for byte; json
+  passes through and reports the turn's total usage only; text, and
+  interactive sessions (agy without -p), run unchanged and show no run. The
+  stream does not name the model: pass agy --model <name> to see it.
+
+GATEWAYS AND PROXIES (OpenAI-compatible routers in front of workers)
+  A gateway that exports one span per request it served (GenAI
+  conventions: gen_ai.operation.name, gen_ai.request.model, gen_ai.usage.*,
+  gen_ai.server.time_to_first_token, server.address = the worker that
+  answered; optional <ns>.route, <ns>.retries, <ns>.outcome) shows its calls
+  on the inference view, per worker: calls, tokens, TTFT, routes and
+  outcomes. They have no agent session, so they are inference calls, not
+  runs. When the caller sends a W3C traceparent and the gateway continues
+  it, a call shares the agent run's trace and its turn shows "served by
+  <worker> on <host>" under the model call. A worker joins a scrape target
+  when server.address equals the target's name, its URL host or host:port,
+  or one of its "aliases" in -scrape-config.
+
+INFERENCE SERVERS: scraped, not pushed
+  swarmwatch scrape -profile llamacpp http://127.0.0.1:8080/metrics   # check once
+  swarmwatch serve -scrape gpu0=http://127.0.0.1:8080/metrics,llamacpp
+  Profiles: generic, llamacpp (also polls /slots), vllm, ollama (base
+  URL). -scrape-config targets may set "host" (the machine, for the Hosts
+  page) and "aliases" (names model calls use for it): help connect.
+
+LIGUS
+  Read from its content-free facts export, not over OTLP: swarmwatch ligus
+  (see: swarmwatch help ligus). Its hosts are pseudonymous ids; aliases
+  apply to them on the Hosts page.
+
+RUN LINKING (wrap)
+  wrap gives each wrapped process a run id (swarmwatch.run.id in
+  OTEL_RESOURCE_ATTRIBUTES) and exports it as SWARMWATCH_RUN_ID; a wrap
+  started inside a wrapped process records the outer run as its parent
+  (swarmwatch.run.parent_id), so an orchestrator that spawns agent CLIs
+  through wrap gets one tree across processes and hosts. TRACEPARENT passes
+  through for exact trace edges. Variables you set yourself are never
+  overridden. Preview: swarmwatch wrap -print-env -- claude
+  wrap exits with the wrapped command's status and sends it to -http as
+  one swarmwatch.run.exited record (run id, exit status or signal,
+  duration). swarmwatch closes the run with that id: work still open
+  becomes error (non-zero exit or a signal; turns get error.type exit_<N>
+  or signal_<NAME>) or done (exit 0), so a CLI that dies without reporting
+  an error shows as failed instead of stalled.
+
+HOST NAMES (display only; the Hosts page says where each name came from)
+  Precedence, highest first:
+    1. the name the sender chose: swarmwatch.host.name, which env and wrap
+       set (no SDK overwrites it, unlike host.name)
+    2. the sender's own host.name (often the OS hostname, e.g. MacBook-Air-3)
+    3. the host the authenticating per-sender ingest token declares
+       (serve -hosts-config "sources"), when the records name no machine
+    4. an alias on top of whichever won: -hosts-config "aliases" maps a
+       display name to the machine's other names (case-insensitive; a
+       short name matches its .local and FQDN forms)
+  The receiver records the rule in swarmwatch.host.source (sender, token
+  or alias) and removes any value a sender put there.
+  env and wrap merge into OTEL_RESOURCE_ATTRIBUTES, keeping every entry
+  and adding nothing twice: a swarmwatch.host.name already there wins;
+  else an explicit host.name there is copied into it; else both get
+  -host-name, else SWARMWATCH_HOST_NAME, else the OS hostname lower-cased
+  without .local. -host-name none adds nothing. A nested wrap keeps the
+  outer name. host.id is not added (it would identify the hardware); a
+  host.id a runtime sends is hashed on ingest.
+    export SWARMWATCH_HOST_NAME=work-laptop    # in ~/.zshrc; not a secret
+  On the hub (serve -hosts-config FILE, or SWARMWATCH_HOSTS_CONFIG):
+    {"sources": {"macbook": "work-laptop"},
+     "aliases": {"work-laptop": ["MacBook-Air-3"]}}
+  "sources" keys are token names (file names in -tokens-dir). Aliases
+  rename new records and fold older rows on the Hosts page; a host filter
+  matches every name of the machine. Restart serve after editing it.
+  Liveness comes from heartbeats: log records named
+  swarmwatch.host.heartbeat (and swarmwatch.host.offline) carrying
+  swarmwatch.host.id. The Ligus exporter sends them; any OTLP source can.
+  A host that never heartbeats is listed from its runs and turns and is
+  never reported offline.

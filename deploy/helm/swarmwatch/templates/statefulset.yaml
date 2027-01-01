@@ -1,0 +1,305 @@
+{{- include "swarmwatch.authChecks" . }}
+{{- $fullname := include "swarmwatch.fullname" . -}}
+{{- if and (not .Values.ingest.tls.existingSecret) (ne .Values.service.type "ClusterIP") }}
+{{- fail "plaintext OTLP is only allowed on a ClusterIP service: set ingest.tls.existingSecret for a LoadBalancer or NodePort" }}
+{{- end }}
+{{- $backupDir := include "swarmwatch.backupDir" . -}}
+{{- if and .Values.backup.restoreFrom (not .Values.backup.restoreId) }}
+{{- fail "backup.restoreFrom needs backup.restoreId (any new string per restore), so a pod restart does not restore again" }}
+{{- end }}
+{{- if and .Values.backup.restoreFrom (ne .Values.backup.restoreFrom "latest") (not (regexMatch "^swarmwatch-[0-9]{8}T[0-9]{6}Z$" .Values.backup.restoreFrom)) }}
+{{- fail "backup.restoreFrom must be latest or one backup's directory name (swarmwatch-<UTC time>), not a path" }}
+{{- end }}
+{{- if and .Values.backup.restoreId (not (regexMatch "^[A-Za-z0-9._-]{1,64}$" .Values.backup.restoreId)) }}
+{{- fail "backup.restoreId must be 1-64 letters, digits, dot, underscore or dash" }}
+{{- end }}
+{{- if and .Values.backup.restoreFrom (not .Values.backup.enabled) }}
+{{- fail "backup.restoreFrom needs backup.enabled (the backups volume)" }}
+{{- end }}
+{{- if and (not .Values.storage.sqlite.persistence.enabled) (not .Values.salt.existingSecret) (not .Values.ephemeralIdentity) }}
+{{- fail "storage.sqlite.persistence.enabled=false without salt.existingSecret: every restart would generate a new salt and change every identity hash (and lose all data). Enable persistence, set salt.existingSecret, or set ephemeralIdentity=true to accept it" }}
+{{- end }}
+# One writer on one SQLite file: replicas is fixed at 1.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "swarmwatch.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $fullname }}-api
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmwatch.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmwatch.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Rolls the pod when the OTLP TLS Secret changes (certificates are
+        # loaded at startup; tokens are hot-reloaded and need no roll).
+        # lookup is a constant under helm template; with GitOps use Reloader.
+        checksum/secrets: {{ include "swarmwatch.secretsChecksum" . }}
+        {{- if include "swarmwatch.hostsConfig" . }}
+        # Host names config is read at startup: roll the pod when it changes.
+        checksum/hosts: {{ include "swarmwatch.hostsConfig" . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ add .Values.shutdown.delaySeconds .Values.shutdown.timeoutSeconds 5 }}
+      {{- if .Values.backup.restoreFrom }}
+      initContainers:
+        - name: restore
+          image: {{ include "swarmwatch.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - restore
+            - -data-dir=/var/lib/swarmwatch
+            - -from={{ $backupDir }}{{ if ne .Values.backup.restoreFrom "latest" }}/{{ .Values.backup.restoreFrom }}{{ end }}
+            - -force
+            - -once={{ .Values.backup.restoreId }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/swarmwatch
+            {{- if .Values.backup.persistence.enabled }}
+            - name: backups
+              mountPath: /var/lib/swarmwatch-backups
+              readOnly: true
+            {{- end }}
+      {{- end }}
+      containers:
+        - name: swarmwatch
+          image: {{ include "swarmwatch.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - serve
+            - -data-dir=/var/lib/swarmwatch
+            - -listen=0.0.0.0:{{ .Values.api.port }}
+            - -otlp-grpc={{ if .Values.ingest.grpc.enabled }}0.0.0.0:{{ .Values.ingest.grpc.port }}{{ end }}
+            - -otlp-http={{ if .Values.ingest.http.enabled }}0.0.0.0:{{ .Values.ingest.http.port }}{{ end }}
+            - -scrape-interval={{ .Values.scrape.interval }}
+            - -token-reload-interval={{ .Values.ingest.tokenReloadInterval }}
+            - -otlp-max-inflight={{ .Values.ingest.maxInFlight }}
+            - -otlp-max-body={{ .Values.ingest.maxBody }}
+            - -shutdown-delay={{ .Values.shutdown.delaySeconds }}s
+            - -shutdown-timeout={{ .Values.shutdown.timeoutSeconds }}s
+            - -min-free-disk={{ .Values.diskGuard.minFree }}
+            - -min-free-disk-percent={{ .Values.diskGuard.minFreePercent }}
+            {{- if .Values.backup.enabled }}
+            - -backup-dir={{ $backupDir }}
+            - -backup-interval={{ .Values.backup.interval }}
+            - -backup-keep={{ .Values.backup.keep }}
+            {{- end }}
+            {{- with .Values.retention }}
+            - -retention={{ . }}
+            {{- end }}
+            {{- $otlpScheme := ternary "https" "http" (not (empty .Values.ingest.tls.existingSecret)) }}
+            {{- $otlpHost := printf "%s.%s.svc.cluster.local" $fullname .Release.Namespace }}
+            {{- if .Values.ingest.grpc.enabled }}
+            - -otlp-advertise-grpc={{ default (printf "%s://%s:%v" $otlpScheme $otlpHost .Values.ingest.grpc.port) .Values.ingest.advertise.grpc }}
+            {{- end }}
+            {{- if .Values.ingest.http.enabled }}
+            - -otlp-advertise-http={{ default (printf "%s://%s:%v" $otlpScheme $otlpHost .Values.ingest.http.port) .Values.ingest.advertise.http }}
+            {{- end }}
+            {{- if .Values.ingest.tls.existingSecret }}
+            - -otlp-tls-cert=/etc/swarmwatch/tls/tls.crt
+            - -otlp-tls-key=/etc/swarmwatch/tls/tls.key
+            {{- end }}
+            {{- if .Values.scrape.configJson }}
+            - -scrape-config=/etc/swarmwatch/scrape/targets.json
+            {{- end }}
+            {{- range .Values.scrape.targets }}
+            - -scrape={{ .name }}={{ .url }},{{ default "generic" .profile }}
+            {{- end }}
+            {{- if include "swarmwatch.hostsConfig" . }}
+            - -hosts-config=/etc/swarmwatch/hosts/hosts.json
+            {{- end }}
+            {{- with (include "swarmwatch.authArgs" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - { name: api, containerPort: {{ .Values.api.port }} }
+            {{- if .Values.ingest.grpc.enabled }}
+            - { name: otlp-grpc, containerPort: {{ .Values.ingest.grpc.port }} }
+            {{- end }}
+            {{- if .Values.ingest.http.enabled }}
+            - { name: otlp-http, containerPort: {{ .Values.ingest.http.port }} }
+            {{- end }}
+          env:
+            - name: SWARMWATCH_DATA_DIR
+              value: /var/lib/swarmwatch
+            {{- if not .Values.ingest.tls.existingSecret }}
+            # Plaintext OTLP inside the cluster network only (ClusterIP).
+            - name: SWARMWATCH_OTLP_INSECURE
+              value: "1"
+            {{- end }}
+            {{- if .Values.salt.existingSecret }}
+            - name: SWARMWATCH_SALT_FILE
+              value: /etc/swarmwatch/salt/salt
+            {{- end }}
+            {{- if .Values.ingest.token.existingSecret }}
+            - name: SWARMWATCH_INGEST_TOKEN_FILE
+              value: /etc/swarmwatch/token/token
+            {{- end }}
+            {{- if .Values.ingest.tokens.existingSecret }}
+            - name: SWARMWATCH_INGEST_TOKENS_DIR
+              value: /etc/swarmwatch/tokens
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /api/v1/healthz, port: api }
+            periodSeconds: {{ .Values.startupProbe.periodSeconds }}
+            failureThreshold: {{ .Values.startupProbe.failureThreshold }}
+          readinessProbe:
+            httpGet: { path: /api/v1/readyz, port: api }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/v1/healthz, port: api }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/swarmwatch
+            - name: tmp
+              mountPath: /tmp
+            {{- if and .Values.backup.enabled .Values.backup.persistence.enabled }}
+            - name: backups
+              mountPath: /var/lib/swarmwatch-backups
+            {{- end }}
+            {{- if .Values.ingest.tls.existingSecret }}
+            - name: tls
+              mountPath: /etc/swarmwatch/tls
+              readOnly: true
+            {{- end }}
+            {{- if .Values.salt.existingSecret }}
+            - name: salt
+              mountPath: /etc/swarmwatch/salt
+              readOnly: true
+            {{- end }}
+            {{- if .Values.ingest.token.existingSecret }}
+            - name: token
+              mountPath: /etc/swarmwatch/token
+              readOnly: true
+            {{- end }}
+            {{- if .Values.ingest.tokens.existingSecret }}
+            - name: tokens
+              mountPath: /etc/swarmwatch/tokens
+              readOnly: true
+            {{- end }}
+            {{- if .Values.scrape.configJson }}
+            - name: scrape
+              mountPath: /etc/swarmwatch/scrape
+              readOnly: true
+            {{- end }}
+            {{- if include "swarmwatch.hostsConfig" . }}
+            - name: hosts
+              mountPath: /etc/swarmwatch/hosts
+              readOnly: true
+            {{- end }}
+            {{- with (include "swarmwatch.authVolumeMounts" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+      volumes:
+        # 0400; with fsGroup the kubelet adds group read (0440, group 65532).
+        {{- if .Values.salt.existingSecret }}
+        - name: salt
+          secret:
+            secretName: {{ .Values.salt.existingSecret }}
+            defaultMode: 0400
+            items:
+              - { key: {{ .Values.salt.existingSecretKey }}, path: salt }
+        {{- end }}
+        {{- if .Values.ingest.token.existingSecret }}
+        - name: token
+          secret:
+            secretName: {{ .Values.ingest.token.existingSecret }}
+            defaultMode: 0400
+            items:
+              - { key: {{ .Values.ingest.token.existingSecretKey }}, path: token }
+        {{- end }}
+        {{- if .Values.ingest.tokens.existingSecret }}
+        - name: tokens
+          secret:
+            secretName: {{ .Values.ingest.tokens.existingSecret }}
+            defaultMode: 0400
+        {{- end }}
+        {{- if .Values.ingest.tls.existingSecret }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.ingest.tls.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if .Values.scrape.configJson }}
+        - name: scrape
+          configMap:
+            name: {{ $fullname }}-scrape
+        {{- end }}
+        {{- if include "swarmwatch.hostsConfig" . }}
+        - name: hosts
+          configMap:
+            name: {{ $fullname }}-hosts
+        {{- end }}
+        {{- with (include "swarmwatch.authVolumes" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- if and .Values.backup.enabled .Values.backup.persistence.enabled }}
+        - name: backups
+          persistentVolumeClaim:
+            claimName: {{ include "swarmwatch.backupClaim" . }}
+        {{- end }}
+        {{- if not .Values.storage.sqlite.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.storage.sqlite.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.storage.sqlite.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.sqlite.persistence.size }}
+  {{- end }}

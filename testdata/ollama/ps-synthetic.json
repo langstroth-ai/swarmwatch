@@ -1,0 +1,36 @@
+{
+  "models": [
+    {
+      "name": "qwen3:14b",
+      "model": "qwen3:14b",
+      "size": 10737418240,
+      "digest": "fx3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "qwen3",
+        "families": ["qwen3"],
+        "parameter_size": "14.8B",
+        "quantization_level": "Q4_K_M"
+      },
+      "expires_at": "2026-11-13T12:05:00Z",
+      "size_vram": 10737418240,
+      "context_length": 32768
+    },
+    {
+      "name": "llama3.2:3b",
+      "model": "llama3.2:3b",
+      "size": 4294967296,
+      "digest": "fx9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7",
+      "details": {
+        "format": "gguf",
+        "family": "llama",
+        "parameter_size": "3.2B",
+        "quantization_level": "Q8_0"
+      },
+      "expires_at": "2026-11-13T12:04:00Z",
+      "size_vram": 3221225472,
+      "context_length": 8192
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{{- if .Values.scrape.configJson }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "swarmwatch.fullname" . }}-scrape
+  labels:
+    {{- include "swarmwatch.labels" . | nindent 4 }}
+data:
+  targets.json: |
+    {{- .Values.scrape.configJson | nindent 4 }}
+{{- end }}
+{{- with (include "swarmwatch.hostsConfig" .) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "swarmwatch.fullname" $ }}-hosts
+  labels:
+    {{- include "swarmwatch.labels" $ | nindent 4 }}
+data:
+  hosts.json: {{ . | quote }}
+{{- end }}

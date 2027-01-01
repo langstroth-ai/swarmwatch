@@ -1,0 +1,65 @@
+QUICKSTART
+
+swarmwatch turns the OpenTelemetry that agent CLIs already emit into run
+trees (who spawned whom), one cost ledger and turns joined to hardware. On
+one machine it needs no configuration: everything binds to 127.0.0.1 and
+the data lives in ~/.swarmwatch (or -data-dir / SWARMWATCH_DATA_DIR).
+
+Just looking? The built-in demo needs no agent and no checkout: synthetic
+data, re-anchored to now, in its own data directory (~/.swarmwatch-demo),
+on http://127.0.0.1:7327:
+
+     swarmwatch demo --open
+
+1. Start the server (foreground; Ctrl-C stops it cleanly, data is kept):
+
+     swarmwatch serve --open
+
+   It prints its addresses (UI and API http://127.0.0.1:7317, OTLP/gRPC
+   127.0.0.1:4317, OTLP/HTTP 127.0.0.1:4318) and the next steps. On an
+   empty database the UI's home page shows them too and waits for the
+   first run.
+
+2. In another shell, check it end to end (sends one synthetic span and
+   reads it back as a run named swarmwatch-verify):
+
+     swarmwatch verify
+
+3. Point an agent at it, then use the agent as usual:
+
+     eval "$(swarmwatch env claude-code)"     # or copilot-cli, gemini-cli
+     claude -p "use two subagents to ..."
+
+   or let swarmwatch set the environment and link runs to their launcher:
+
+     swarmwatch wrap -- claude -p "use two subagents to ..."
+
+   Codex reads ~/.codex/config.toml instead:
+     swarmwatch env -codex-config ~/.codex/config.toml -write codex
+
+   Antigravity CLI (agy) has no OpenTelemetry; wrap reads its output:
+     swarmwatch wrap -- agy -p "..."
+
+4. Look:
+
+     swarmwatch status            # health, auth mode, number of runs
+     open http://127.0.0.1:7317   # the run and its subagent tree
+
+Ports taken (another serve, or a second instance)? Use other ones and tell
+every client:
+
+  D=$(mktemp -d)
+  swarmwatch serve -data-dir "$D" -listen 127.0.0.1:17317 -otlp-grpc 127.0.0.1:14317 -otlp-http 127.0.0.1:14318
+  swarmwatch verify -url http://127.0.0.1:17317 -otlp-http http://127.0.0.1:14318
+  eval "$(swarmwatch env -grpc http://127.0.0.1:14317 claude-code)"
+
+Optional:
+  Inference server metrics: swarmwatch serve -scrape gpu0=http://127.0.0.1:8080/metrics,llamacpp
+                            (check a target first: swarmwatch scrape -profile llamacpp URL)
+  Plan windows (Claude Code rate limits): swarmwatch help statusline
+  A demo from a checkout's recorded fixtures (-shift-to-now re-anchors them to now):
+    swarmwatch replay -shift-to-now -db demo.db testdata/otlp/*.jsonl && swarmwatch serve -db demo.db
+
+Every flag of every command: swarmwatch <command> -h, or swarmwatch help all.
+Next: swarmwatch help deploy (keep it running, a home-lab hub, Docker,
+Kubernetes), help agents, help auth, help backup, help troubleshooting.

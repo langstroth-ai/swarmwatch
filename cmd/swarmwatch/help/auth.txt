@@ -1,0 +1,105 @@
+AUTH: WHO MAY SEND, READ AND CHANGE
+
+Two separate doors, with separate credentials:
+
+  OTLP ingest (ports 4317/4318)   ingest tokens: -token, -token-file, -tokens-dir
+  API, UI and /metrics (7317)     -auth-mode, plus -api-token in mode none
+
+An ingest token only lets a sender write telemetry; it never reads the API.
+An API token never works for ingest. Use different values.
+
+INGEST TOKENS
+  On loopback, ingest needs no token. On a non-loopback -otlp-grpc or
+  -otlp-http, serve refuses to start without one (unless -otlp-no-auth,
+  only when an authenticating proxy sits in front).
+    -token VALUE / SWARMWATCH_INGEST_TOKEN    one shared token
+    -token-file FILE / SWARMWATCH_INGEST_TOKEN_FILE
+                                              the same, read from a file (used when -token is unset)
+    -tokens-dir DIR / SWARMWATCH_INGEST_TOKENS_DIR
+                                              one file per sender: the file name is the
+                                              source, its content the token (a mounted
+                                              Kubernetes Secret works as is)
+  Senders send "Authorization: Bearer <token>" (OTLP/HTTP header, or gRPC
+  metadata), e.g. OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <token>".
+  -token-file and -tokens-dir are re-read every -token-reload-interval
+  (default 10s): add a file to admit a sender, delete it to revoke one, no
+  restart. A broken reload (blank file) keeps the previous tokens; a reload
+  never turns authentication off. Generate tokens from fresh randomness,
+  e.g. openssl rand -hex 24, written straight to a file.
+
+API, UI AND /metrics: -auth-mode (env SWARMWATCH_AUTH_MODE)
+  none   (default) no login: whoever reaches -listen may read everything.
+         serve refuses a non-loopback -listen in this mode unless
+         -auth-allow-unauthenticated says only a port-forward or a ClusterIP
+         Service reaches it. Writes (smoker windows, inspection notes,
+         billing accounts, cost centres, plan windows) need -api-token
+         (SWARMWATCH_API_TOKEN) as a bearer token off loopback, and are
+         refused entirely on a non-loopback -listen without one.
+  token  static tokens with roles. -auth-tokens-dir DIR holds one file per
+         person or automation, named after it, content <role>:<token>
+         (role viewer, editor or admin; token 32+ characters, one line):
+           umask 077; printf 'admin:%s\n' "$(openssl rand -hex 32)" > DIR/alice
+         Send only the part after the colon: Authorization: Bearer <token>,
+         or sign in at /auth/login for a browser session. The directory is
+         re-read every -auth-reload-interval (10s): deleting a file revokes
+         the token and its sessions. -api-token is refused in this mode.
+  oidc   login with any OIDC provider (authorization code + PKCE):
+         -auth-oidc-issuer, -auth-oidc-client-id,
+         -auth-oidc-client-secret-file, -auth-oidc-redirect-url
+         (https://<host>/auth/callback); groups or roles from
+         -auth-roles-claim (dotted paths reach nested claims) map to roles
+         with -auth-admin-groups, -auth-editor-groups, -auth-viewer-groups
+         and -auth-default-role (empty denies). Automation may send bearer
+         JWTs from the same issuer (-auth-oidc-audiences, -auth-oidc-algs).
+  proxy  trusts identity headers (-auth-proxy-user-header, default
+         X-Forwarded-User; -auth-proxy-groups-header, default
+         X-Forwarded-Groups) only from -auth-proxy-cidrs, e.g. oauth2-proxy;
+         groups map to roles as in oidc. -auth-proxy-hosts pins the Host
+         names identity headers are believed on; it is required when the
+         trusted proxy is on loopback (kubectl port-forward, a sidecar,
+         tailscale serve), because every local process and any web page
+         that rebinds a DNS name to 127.0.0.1 reach loopback too. With
+         -auth-tokens-dir, automation may also send bearer tokens (a
+         request with Authorization is judged by the token alone).
+         Tailscale serve: -auth-proxy-user-header and
+         -auth-proxy-groups-header both Tailscale-User-Login (tailscale
+         serve replaces any client copy), -auth-viewer-groups (or admin,
+         editor) listing the logins, -auth-proxy-cidrs 127.0.0.1/32 and
+         -auth-proxy-hosts <machine>.<tailnet>.ts.net:<https port>.
+         Identity is per Tailscale user: every untagged device of a listed
+         user signs in as that user; tagged devices send no identity.
+
+ROLES
+  viewer   read everything, including /metrics
+  editor   viewer + open smoker windows and record inspections
+  admin    editor + post plan-usage samples (POST /api/v1/plan-windows; the
+           statusline command needs this) and change billing accounts,
+           plans and cost centres
+
+SESSIONS
+  Browser sessions (token and oidc modes) are server-side, in an HttpOnly,
+  SameSite=Strict cookie, with a CSRF token on writes. Lifetime
+  -auth-session-ttl (8h), idle timeout -auth-session-idle (1h). The cookie
+  is Secure (named __Host-swarmwatch-session) over TLS, behind a proxy that
+  sends X-Forwarded-Proto: https, or on http://localhost; over plain HTTP on
+  a LAN address it is a non-Secure swarmwatch-session cookie, so token
+  login works there too (anyone on the path can read it: prefer TLS).
+  Sign out at /auth/logout. Logins are rate-limited per
+  client (behind a proxy, list it in -auth-proxy-cidrs so X-Forwarded-For
+  is believed). Writes and logins are audited in the log with a
+  pseudonymous actor.
+
+OTHER
+  /api/v1/healthz and /api/v1/readyz are always open (for probes); the
+  version in healthz is shown only to signed-in callers outside mode none.
+  -metrics-token-file FILE (SWARMWATCH_METRICS_TOKEN_FILE): a bearer token
+  that reads GET /metrics only, so Prometheus needs no user.
+  Cross-site browser writes are always refused, and a loopback listener
+  answers only loopback Host names (DNS rebinding).
+  Which mode and role am I? swarmwatch status (auth check), or
+  GET /api/v1/auth/whoami. Clients of this CLI (status, verify, statusline)
+  send SWARMWATCH_API_TOKEN as the bearer token.
+
+Choosing: one person on one machine: none on loopback (or a port-forward).
+One person with a URL: token, with one admin token. A team: token (one file
+per person) or oidc.

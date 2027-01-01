@@ -1,0 +1,21 @@
+# Grafana datasource provisioning for the swarmwatch dashboards.
+# Point url at the Prometheus (or VictoriaMetrics) that scrapes swarmwatch's
+# /metrics, e.g. with this scrape job in prometheus.yml:
+#
+#   scrape_configs:
+#     - job_name: swarmwatch
+#       scrape_interval: 30s
+#       static_configs:
+#         - targets: ["localhost:7317"]   # swarmwatch serve -listen
+#
+# If Grafana already has a Prometheus datasource, skip this file: the
+# dashboards ask for a datasource when imported (the ${datasource} variable).
+apiVersion: 1
+datasources:
+  - name: Prometheus (swarmwatch)
+    uid: swarmwatch-prometheus
+    type: prometheus
+    access: proxy
+    url: http://localhost:9090
+    isDefault: false
+    editable: true

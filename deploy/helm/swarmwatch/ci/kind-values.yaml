@@ -1,0 +1,15 @@
+image:
+  repository: swarmwatch
+  tag: dev
+storage:
+  sqlite:
+    persistence:
+      size: 256Mi
+ingest:
+  # Created by the workflow / kind README before install.
+  token:
+    existingSecret: swarmwatch-ingest
+  tokens:
+    existingSecret: swarmwatch-sources
+# auth.mode stays the default (token): the chart generates
+# swarmwatch-api-tokens (key admin) and the workflow reads it to call the API.

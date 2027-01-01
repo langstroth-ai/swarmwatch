@@ -1,0 +1,21 @@
+{
+  "plans": [
+    {"id": "claude-max", "provider": "anthropic", "name": "Claude Max (demo)", "price_usd": 100,
+     "windows": [{"name": "five_hour", "unit": "percent"}, {"name": "seven_day", "unit": "percent"}]}
+  ],
+  "accounts": [
+    {"key": "demo-max", "kind": "subscription-plan", "provider": "anthropic", "label": "Claude Max (demo)", "plan": "claude-max",
+     "match": {"runtimes": ["claude-code"]}},
+    {"key": "demo-api", "kind": "metered-api", "provider": "anthropic", "label": "Team API (demo)",
+     "match": {"runtimes": ["demo-swarm"], "providers": ["anthropic"]}},
+    {"key": "demo-lab", "kind": "local-compute", "label": "Home lab (demo)"}
+  ],
+  "tariffs": {"home": {"usd_per_kwh": 0.21, "solar_share": 0.35, "solar_usd_per_kwh": 0.04}},
+  "hosts": [
+    {"name": "desk-gpu", "tariff": "home", "power": [{"name": "gpu_power_watts", "labels": {"host": "desk-gpu"}}],
+     "base_watts": 45, "psu_efficiency": 0.9, "endpoints": ["llama-desk"], "account": "demo-lab"},
+    {"name": "sff-node", "tariff": "home", "wall_meter": {"name": "node_power_watts", "labels": {"host": "sff-node"}},
+     "endpoints": ["vllm-sff"], "account": "demo-lab"}
+  ],
+  "cost_centers": [{"name": "release-team", "accounts": ["demo-api", "demo-max", "demo-lab"]}]
+}

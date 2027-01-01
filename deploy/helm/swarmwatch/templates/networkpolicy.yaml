@@ -1,0 +1,60 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "swarmwatch.fullname" . }}
+  labels:
+    {{- include "swarmwatch.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "swarmwatch.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if .Values.networkPolicy.restrictEgress }}
+    - Egress
+    {{- end }}
+  ingress:
+    # By default only pods in this namespace reach the API (kubectl
+    # port-forward is not subject to NetworkPolicy); with auth.mode none it
+    # has no login, so this is its only fence.
+    - ports:
+        - port: api
+      from:
+        {{- if .Values.networkPolicy.apiFrom }}
+        {{- toYaml .Values.networkPolicy.apiFrom | nindent 8 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+    {{- if or .Values.ingest.grpc.enabled .Values.ingest.http.enabled }}
+    - ports:
+        {{- if .Values.ingest.grpc.enabled }}
+        - port: otlp-grpc
+        {{- end }}
+        {{- if .Values.ingest.http.enabled }}
+        - port: otlp-http
+        {{- end }}
+      from:
+        {{- if .Values.networkPolicy.ingressFrom }}
+        {{- toYaml .Values.networkPolicy.ingressFrom | nindent 8 }}
+        {{- else }}
+        # This namespace only; list each sending namespace in ingressFrom.
+        - podSelector: {}
+        {{- end }}
+    {{- end }}
+  {{- if .Values.networkPolicy.restrictEgress }}
+  egress:
+    # DNS to the cluster resolver only.
+    - to:
+        - namespaceSelector:
+            {{- toYaml .Values.networkPolicy.dns.namespaceSelector | nindent 12 }}
+          podSelector:
+            {{- toYaml .Values.networkPolicy.dns.podSelector | nindent 12 }}
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    {{- with .Values.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- end }}

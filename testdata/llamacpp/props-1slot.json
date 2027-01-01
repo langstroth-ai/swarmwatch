@@ -1,0 +1,14 @@
+{
+ "total_slots": 1,
+ "build_info": "b11719-5aeac37a",
+ "model_alias": "gpt-oss:20b",
+ "modalities": {
+  "vision": false,
+  "video": false,
+  "audio": false
+ },
+ "is_sleeping": false,
+ "endpoint_metrics": true,
+ "endpoint_slots": true,
+ "model_path": "/models/example-20b.gguf"
+}

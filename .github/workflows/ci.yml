@@ -1,0 +1,265 @@
+name: ci
+
+# Third-party actions are pinned by commit SHA (the comment is the tag).
+# ci-ok, at the end, is the one required check: cut-release.yml refuses a
+# commit without it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: vet
+        run: go vet ./...
+      - name: test (race)
+        run: go test -race -count=1 ./...
+      - name: fixtures contain no personal data
+        run: make fixtures-check
+      - name: binary size budget (< 80 MB)
+        run: |
+          make build
+          size=$(stat -c %s bin/swarmwatch)
+          echo "binary: $size bytes"
+          test "$size" -lt 83886080
+
+  vuln:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: govulncheck (blocking)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: npm audit (blocking)
+        run: node scripts/audit.mjs
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      # The targets job embeds this build, as release.yml does.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-dist
+          path: ui/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  binary-with-ui:
+    needs: [go, vuln, ui]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - run: make all
+      - name: smoke test serve
+        run: |
+          ./bin/swarmwatch replay -db smoke.db testdata/otlp/*.jsonl
+          ./bin/swarmwatch serve -db smoke.db -data-dir . -listen 127.0.0.1:7317 &
+          for _ in $(seq 50); do curl -fsS 127.0.0.1:7317/api/v1/healthz && break; sleep 0.1; done
+          curl -fsS '127.0.0.1:7317/api/v1/runs?roots=1' | grep -q claude-code
+          curl -fsS 127.0.0.1:7317/ | grep -q '<div id="root">'
+
+  # Builds swarmwatch for every target release.yml ships, through the same
+  # action and with the same flags (CGO off, UI embedded, static on Linux),
+  # so a target that stops building fails here instead of in a release. All
+  # cross-compiled on Linux (the release builds darwin on macOS only to sign).
+  targets:
+    needs: ui
+    strategy:
+      fail-fast: false
+      # Must match release.yml's build matrix
+      # (scripts/test-release-workflow.rb checks it).
+      matrix:
+        include:
+          - goos: darwin
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ui-dist
+          path: ui/dist
+      - name: Build swarmwatch
+        id: build
+        uses: ./.github/actions/build-swarmwatch
+        with:
+          goos: ${{ matrix.goos }}
+          goarch: ${{ matrix.goarch }}
+          version: 0.0.0-ci
+      - name: Smoke test
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        env:
+          BIN: ${{ steps.build.outputs.binary }}
+        run: test "$("$BIN" version)" = "swarmwatch 0.0.0-ci"
+
+  # The release pipeline's own tests: the workflows' shape (fail fast on the
+  # version, draft until complete, publish gating, the formula after publish,
+  # the targets, pinned actions), the version, notes and asset checks, the
+  # formula and the race-free tap push; and lint for workflows and scripts.
+  release-tooling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - run: ruby scripts/test-release-workflow.rb
+      - run: bash scripts/test-tap-push.sh
+      - run: python3 -I scripts/check-release-assets.py --help
+
+  # Builds the distroless image, installs the Helm chart on kind under Pod
+  # Security "restricted", runs the chart test (token-gated OTLP ingest), then
+  # replays the committed OTLP fixtures over OTLP/HTTP and checks the run-tree
+  # API. (Was its own workflow; here so ci-ok covers it.)
+  kind-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          tags: swarmwatch:dev
+          load: true
+          build-args: VERSION=ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: image checks
+        run: |
+          docker run --rm swarmwatch:dev version
+          test "$(docker inspect -f '{{.Config.User}}' swarmwatch:dev)" = "65532:65532"
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: v3.22.1
+      - run: helm lint --strict deploy/helm/swarmwatch
+      - name: chart render tests (API exposure and auth)
+        run: deploy/helm/swarmwatch/ci/render-test.sh
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: swarmwatch-e2e
+      - run: kind load docker-image swarmwatch:dev --name swarmwatch-e2e
+      - name: install
+        run: |
+          kubectl create namespace swarmwatch
+          kubectl label namespace swarmwatch pod-security.kubernetes.io/enforce=restricted
+          # Ingest token Secrets come first: the chart generates none. The API
+          # admin token (auth.mode token, the default) is chart-generated.
+          kubectl -n swarmwatch create secret generic swarmwatch-ingest --from-literal=token="$(openssl rand -hex 24)"
+          kubectl -n swarmwatch create secret generic swarmwatch-sources \
+            --from-literal=ci="$(openssl rand -hex 24)" --from-literal=ws-smoke="$(openssl rand -hex 24)"
+          helm install swarmwatch deploy/helm/swarmwatch -n swarmwatch \
+            -f deploy/helm/swarmwatch/ci/kind-values.yaml --wait --timeout 3m
+      - name: helm test
+        run: helm test swarmwatch -n swarmwatch --logs
+      - name: generated API token survives helm upgrade (lookup)
+        run: |
+          set -euo pipefail
+          sum() { kubectl -n swarmwatch get secret swarmwatch-api-tokens -o jsonpath='{.data.admin}' | sha256sum; }
+          before=$(sum)
+          kubectl -n swarmwatch get secret swarmwatch-api-tokens -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}' | grep -qx keep
+          helm upgrade swarmwatch deploy/helm/swarmwatch -n swarmwatch \
+            -f deploy/helm/swarmwatch/ci/kind-values.yaml --wait --timeout 3m
+          test "$(sum)" = "$before"
+      - name: fixtures over OTLP/HTTP, then the run tree
+        run: |
+          set -euo pipefail
+          kubectl -n swarmwatch port-forward svc/swarmwatch-api 7317:7317 &
+          kubectl -n swarmwatch port-forward svc/swarmwatch 4318:4318 &
+          for _ in $(seq 30); do curl -fsS 127.0.0.1:7317/api/v1/healthz >/dev/null && break; sleep 1; done
+          # auth.mode token (the chart default): reads need the generated admin
+          # token; curl reads the header from stdin so it is never in argv.
+          api_token=$(kubectl -n swarmwatch get secret swarmwatch-api-tokens -o jsonpath='{.data.admin}' | base64 -d | cut -d: -f2-)
+          test "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:7317/api/v1/runs)" = 401
+          api() { printf 'Authorization: Bearer %s\n' "$api_token" | curl -fsS -H @- "127.0.0.1:7317$1"; }
+          # A per-source token (swarmwatch-sources/ci) is accepted like the shared one.
+          token=$(kubectl -n swarmwatch get secret swarmwatch-sources -o jsonpath='{.data.ci}' | base64 -d)
+          for f in testdata/otlp/*.jsonl; do
+            while IFS= read -r line; do
+              sig=$(jq -r .signal <<<"$line")
+              jq -c .payload <<<"$line" | curl -fsS -o /dev/null -X POST -H 'Content-Type: application/json' \
+                -H "Authorization: Bearer $token" --data-binary @- "http://127.0.0.1:4318/v1/$sig"
+            done <"$f"
+          done
+          sleep 2
+          rid=$(api '/api/v1/runs?roots=1' | jq -r '[.runs[] | select(.runtime=="claude-code" and .descendants>0)][0].id')
+          test -n "$rid" && test "$rid" != null
+          n=$(api "/api/v1/runs/$rid/tree" | jq '[.. | objects | select(has("id"))] | length')
+          echo "run $rid tree nodes: $n"; test "$n" -gt 1
+      - name: diagnostics
+        if: failure()
+        run: |
+          kubectl -n swarmwatch get all,pvc
+          kubectl -n swarmwatch describe pods
+          kubectl -n swarmwatch logs statefulset/swarmwatch --tail=200
+
+  # The one required check: passes only when every job above passed.
+  # cut-release.yml refuses a commit without it.
+  ci-ok:
+    if: always()
+    needs: [go, vuln, lint, ui, binary-with-ui, targets, release-tooling, kind-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
+      - run: echo ok

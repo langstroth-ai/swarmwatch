@@ -1,0 +1,14 @@
+# Grafana dashboard provisioning: loads every JSON file in the dashboards
+# directory into a "swarmwatch" folder. Mount deploy/grafana/dashboards at
+# the path below (e.g. a volume in docker compose).
+apiVersion: 1
+providers:
+  - name: swarmwatch
+    folder: swarmwatch
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 60
+    options:
+      path: /var/lib/grafana/dashboards/swarmwatch
+      foldersFromFilesStructure: false

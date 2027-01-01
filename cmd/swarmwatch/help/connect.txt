@@ -1,0 +1,122 @@
+CONNECT: SETUP PATTERNS, REMOTE SENDERS, VERIFYING, TROUBLESHOOTING
+
+What each runtime sends and the exact settings: swarmwatch help agents.
+The same guide, with a table: docs/connecting-agents.md. Content
+(prompts, replies, tool I/O) is never captured: env never turns it on and
+ingest drops it if a sender sends it.
+
+ONE SHOT (this shell, or one command)
+  eval "$(swarmwatch env claude-code)"          # this shell only
+  swarmwatch wrap -- claude -p "..."             # one command, linked to its launcher
+  swarmwatch wrap -- copilot -p "..."
+  swarmwatch wrap -runtime gemini-cli -- gemini
+  swarmwatch wrap -runtime codex -- codex exec "..."   # needs the [otel] table (help agents)
+  swarmwatch wrap -- agy -p "..."
+  swarmwatch wrap -print-env -- claude           # preview
+  Non-default ports: -grpc and -http, for env and wrap alike.
+
+PERSISTENT, WITHOUT SECRETS IN RC FILES
+  Keep the ingest token in a file only you can read, and read it per call:
+    umask 077; mkdir -p ~/.config/swarmwatch
+    printf '%s\n' '<ingest token>' > ~/.config/swarmwatch/ingest-token
+  In ~/.zshrc or ~/.bashrc (no secrets there):
+    export SWARMWATCH_HOST_NAME=work-laptop
+    SW_GRPC=https://hub.example.ts.net:4317 SW_HTTP=https://hub.example.ts.net:4318
+    sw() {   # sw <runtime> <command...>
+      local rt=$1; shift
+      local tok; tok=$(cat ~/.config/swarmwatch/ingest-token) || return
+      SWARMWATCH_INGEST_TOKEN_FILE=~/.config/swarmwatch/ingest-token \
+      OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $tok" \
+        swarmwatch wrap -runtime "$rt" -grpc "$SW_GRPC" -http "$SW_HTTP" -- "$@"
+    }
+    # sw claude-code claude -p "..."; sw copilot-cli copilot; sw codex codex exec "..."; sw agy agy -p "..."
+  The agent process sees the token in its environment (that is how its
+  exporter reads it), never in an rc file, history or ps. If an SDK
+  rejects the space, write Authorization=Bearer%20<token>.
+  Codex: merge the [otel] table once, token left out of the file:
+    swarmwatch env -http "$SW_HTTP" -codex-config ~/.codex/config.toml -write codex
+
+REMOTE SENDERS (a hub on a tailnet or LAN)
+  serve refuses OTLP off loopback without TLS (-otlp-tls-cert and
+  -otlp-tls-key) and an ingest token (-token, -token-file or -tokens-dir);
+  recipe: swarmwatch help deploy.
+  One token per sender: with -tokens-dir DIR each file is one sender (name
+  = file name, contents = token); delete it to revoke that sender within
+  -token-reload-interval. Kubernetes: hack/deploy/secrets.sh ... --source <name>.
+  TLS on a tailnet: keep the receivers on loopback and let Tailscale
+  terminate TLS on the machine's tailnet name (an operator's decision):
+    tailscale serve --bg --https=4318 http://127.0.0.1:4318
+  The proxy connects from loopback, so serve cannot tell remote senders
+  from local ones: set ingest tokens anyway. Use OTLP/HTTP for remote
+  senders, Claude Code included (set before wrap, which keeps it):
+    export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+    export OTEL_EXPORTER_OTLP_ENDPOINT=https://hub.example.ts.net:4318
+  A private CA: OTEL_EXPORTER_OTLP_CERTIFICATE=/path/ca.pem. The UI's
+  connect commands show -otlp-advertise-grpc / -otlp-advertise-http.
+
+KUBERNETES SENDERS
+  Send to the OTLP Service, http://<fullname>.<namespace>.svc.cluster.local:4317
+  (gRPC) or :4318 (HTTP), https with the chart's ingest.tls.existingSecret.
+  Give each workload its own token (hack/deploy/secrets.sh --source <name>), passed as
+  OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer $(TOKEN) with TOKEN from a
+  secretKeyRef. Allow the namespace in networkPolicy.ingressFrom. Name the
+  machine with the downward API (NODE_NAME from spec.nodeName, then
+  OTEL_RESOURCE_ATTRIBUTES=swarmwatch.host.name=$(NODE_NAME)), or declare
+  the token's host in the chart's hosts.sources.
+
+INFERENCE SERVERS AND GATEWAYS
+  swarmwatch scrape -profile llamacpp http://127.0.0.1:8080/metrics   # check once
+  swarmwatch serve -scrape gpu0=http://127.0.0.1:8080/metrics,llamacpp
+  A -scrape-config file places each endpoint on a machine and lists the
+  names model calls and gateways use for it (server.address):
+    {"targets": [{"name": "home-gptoss", "url": "http://10.0.0.5:8081/metrics",
+      "profile": "llamacpp", "host": "home-server", "aliases": ["gpu-server"]}]}
+  Gateways export one GenAI span per request (help agents); with the
+  caller's traceparent forwarded, each call joins the agent's turn. Name
+  the gateway's machine like an agent's (host.name or swarmwatch.host.name).
+
+HOST NAMES
+  Precedence and the hosts config: swarmwatch help agents (HOST NAMES).
+  In short: export SWARMWATCH_HOST_NAME=<name> on each sender and use env
+  or wrap; on the hub, serve -hosts-config FILE with "sources" (token name
+  -> host, for records that name none) and "aliases" (display name -> the
+  machine's other names). The Hosts page labels each name "from the
+  sender", "from the ingest token" or "from an alias".
+
+VERIFYING
+  swarmwatch verify --json        # health, auth, fail-closed OTLP, one synthetic run read back
+  swarmwatch status               # health, auth mode, run count: before and after an agent
+  swarmwatch status -wait 30s     # right after starting serve
+  Against a hub: -url (and -otlp-http for verify), with SWARMWATCH_API_TOKEN
+  and SWARMWATCH_INGEST_TOKEN_FILE set when login and ingest tokens are on.
+  In the UI, an empty database shows the welcome panel: the receivers'
+  addresses, a connect command per runtime and "Waiting for the first
+  run…", which turns into a link when one arrives. Then open Hosts and
+  check the machine's name and where it came from.
+
+TROUBLESHOOTING
+  Nothing arrives:
+    - telemetry on in that process? swarmwatch wrap -print-env -- <cli>;
+      eval only affects the current shell
+    - endpoint and protocol: Claude Code and Gemini CLI default to gRPC
+      (:4317); Copilot CLI, Codex, agy and wrap's records use HTTP (:4318)
+    - Codex: the [otel] table must be in the config Codex reads
+      (CODEX_HOME, profiles)
+    - Copilot CLI: a configured default model that is unavailable makes it
+      exit before telemetry starts; pick an available one and retry
+    - Copilot CLI: OTEL_EXPORTER_OTLP_CERTIFICATE with an http:// endpoint
+      silently disables export
+    - agy: only print mode (agy -p) through wrap reports anything
+    - records arrive but no run: swarmwatch_ingest_requests_accepted_total
+      on /metrics, and the serve log ("not stored", disk space)
+  401 / Unauthenticated: the sender sent no or a wrong ingest token. Set
+    OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <token>"; test it with
+    SWARMWATCH_INGEST_TOKEN_FILE=<file> swarmwatch verify -otlp-http <url> --json
+  Wrong host: the OS hostname shows (the runtime set host.name itself):
+    use env or wrap with SWARMWATCH_HOST_NAME, or add an alias on the hub.
+    No host: the runtime sends none; use env or wrap, or declare the
+    token's host. Two rows for one machine: add an alias (the Hosts page
+    lists the names it has seen).
+  Model unavailable: Codex reports a failed turn (error type
+    model_not_found); Copilot CLI reports nothing (see above).
+  More: swarmwatch help troubleshooting.

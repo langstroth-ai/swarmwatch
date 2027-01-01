@@ -1,0 +1,65 @@
+# Build the swarmwatch binary for one release target, with the web UI
+# embedded. The one place the release build command lives: release.yml
+# builds the shipped binaries with it and ci.yml builds every shipped target
+# with it on each push and PR, so a target that stops building fails CI
+# instead of the release. (Ported from langstroth-ai/ligus-term's build-lt.)
+#
+# Needs the repository checked out and the built UI in ui/dist (the `ui`
+# job's artifact: the UI is built once and embedded in every binary). The
+# build is CGO_ENABLED=0 (the SQLite driver, modernc.org/sqlite, is pure Go),
+# so every target cross-compiles and the Linux binaries are static.
+name: Build swarmwatch
+description: Build swarmwatch for one GOOS/GOARCH with the UI embedded.
+
+inputs:
+  goos:
+    description: "GOOS (darwin or linux)"
+    required: true
+  goarch:
+    description: "GOARCH (arm64 or amd64)"
+    required: true
+  version:
+    description: "Version stamped into the binary (main.version), without the v"
+    required: true
+
+outputs:
+  binary:
+    description: "Path to the built swarmwatch binary"
+    value: ${{ steps.build.outputs.binary }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: go.mod
+
+    - name: Build swarmwatch
+      id: build
+      shell: bash
+      env:
+        GOOS: ${{ inputs.goos }}
+        GOARCH: ${{ inputs.goarch }}
+        VERSION: ${{ inputs.version }}
+        CGO_ENABLED: "0"
+      run: |
+        set -euo pipefail
+        case "$GOOS/$GOARCH" in
+          darwin/arm64 | darwin/amd64 | linux/arm64 | linux/amd64) ;;
+          *) echo "::error::unsupported target $GOOS/$GOARCH"; exit 1 ;;
+        esac
+        [[ "$VERSION" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "::error::bad version '$VERSION'"; exit 1; }
+        # The UI must be built (not the placeholder): it is embedded below.
+        test -f ui/dist/index.html || { echo "::error::ui/dist/index.html is missing: build the UI first"; exit 1; }
+        bin="dist/${GOOS}_${GOARCH}/swarmwatch"
+        go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$bin" ./cmd/swarmwatch
+        test -x "$bin"
+        file "$bin" || true
+        # The UI is in the binary (embed stores index.html verbatim).
+        grep -aq '<div id="root">' "$bin" || { echo "::error::$bin does not embed the UI"; exit 1; }
+        # A Linux build must not need the runner's libc at run time.
+        if [ "$GOOS" = linux ] && ! file "$bin" | grep -Eq 'statically linked|static-pie linked'; then
+          echo "::error::$bin is not statically linked"
+          exit 1
+        fi
+        echo "binary=$bin" >> "$GITHUB_OUTPUT"

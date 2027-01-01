@@ -1,0 +1,271 @@
+DEPLOY
+
+One-shot, non-interactive sequences for each target, written so a person or
+a coding agent can paste them as they are. Every sequence is idempotent
+(safe to rerun), has a verify step that exits 0 only when swarmwatch works
+end to end, and a teardown that keeps the data unless you delete it on
+purpose. They need only the released swarmwatch binary (or image, or
+chart); a repository checkout adds the scripted Kubernetes flow in E.
+
+  A  laptop: launchd (macOS) or a systemd user unit (Linux), loopback only
+  B  home-lab hub: systemd system service, dedicated user, TLS + tokens
+  C  Docker: one container, a named volume, ports on 127.0.0.1
+  D  Kubernetes with Helm from the OCI registry (no checkout)
+  E  Kubernetes with hack/deploy/*.sh (repository checkout)
+
+Verify everywhere with:  swarmwatch verify -wait 30s --json
+It prints {"ok": bool, "checks": [{"name","ok","detail","fix"}]} and exits
+0 when ok, 1 when a check failed (each failed check has a fix), 2 on a
+usage error. Rules for agents: never print, log or pass a secret on a
+command line; never weaken a refusal (non-loopback bind, missing token) to
+make an install pass; destroy data only when the human asked.
+
+-------------------------------------------------------------------------
+A. LAPTOP (one person, loopback only, no login needed)
+
+Put the swarmwatch binary on PATH first (e.g. /usr/local/bin/swarmwatch).
+
+macOS (launchd user agent):
+
+  SW=$(command -v swarmwatch)
+  mkdir -p ~/Library/LaunchAgents ~/.swarmwatch && chmod 700 ~/.swarmwatch
+  cat > ~/Library/LaunchAgents/swarmwatch.plist <<EOF
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0"><dict>
+    <key>Label</key><string>swarmwatch</string>
+    <key>ProgramArguments</key><array>
+      <string>$SW</string><string>serve</string><string>-data-dir</string><string>$HOME/.swarmwatch</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>$HOME/.swarmwatch/serve.log</string>
+    <key>StandardErrorPath</key><string>$HOME/.swarmwatch/serve.log</string>
+  </dict></plist>
+  EOF
+  launchctl bootout gui/$(id -u)/swarmwatch 2>/dev/null || true
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/swarmwatch.plist
+  swarmwatch verify -wait 30s --json
+
+  Teardown (data kept in ~/.swarmwatch):
+  launchctl bootout gui/$(id -u)/swarmwatch 2>/dev/null || true
+  rm -f ~/Library/LaunchAgents/swarmwatch.plist
+
+Linux (systemd user unit):
+
+  SW=$(command -v swarmwatch)
+  mkdir -p ~/.config/systemd/user ~/.swarmwatch && chmod 700 ~/.swarmwatch
+  cat > ~/.config/systemd/user/swarmwatch.service <<EOF
+  [Unit]
+  Description=swarmwatch (loopback only)
+
+  [Service]
+  ExecStart=$SW serve -data-dir %h/.swarmwatch
+  Restart=on-failure
+  TimeoutStopSec=30
+
+  [Install]
+  WantedBy=default.target
+  EOF
+  systemctl --user daemon-reload
+  systemctl --user enable --now swarmwatch
+  systemctl --user restart swarmwatch   # picks up a changed unit or binary
+  swarmwatch verify -wait 30s --json
+
+  Teardown (data kept in ~/.swarmwatch):
+  systemctl --user disable --now swarmwatch
+  rm -f ~/.config/systemd/user/swarmwatch.service && systemctl --user daemon-reload
+
+Then point agents at it: swarmwatch help agents. Logs: ~/.swarmwatch/serve.log
+(macOS) or journalctl --user -u swarmwatch (Linux). Run it on loginctl
+enable-linger to keep it running after logout.
+
+-------------------------------------------------------------------------
+B. HOME-LAB HUB (systemd, reachable from other machines)
+
+Agents on other machines send OTLP to the hub, so OTLP listens on the
+network: serve refuses that without TLS (-otlp-tls-cert/-otlp-tls-key) and
+an ingest token (-token, -token-file, -tokens-dir, or SWARMWATCH_INGEST_TOKEN
+from the EnvironmentFile below). The API/UI stays on 127.0.0.1 behind token
+login; reach it with ssh -L 7317:127.0.0.1:7317 hub, or put a TLS reverse
+proxy on the hub in front of it (sending X-Forwarded-Proto: https keeps
+the session cookie Secure). A loopback listener only answers loopback Host names, so
+the proxy must send Host 127.0.0.1:7317 (Caddy: reverse_proxy 127.0.0.1:7317
+{ header_up Host {upstream_hostport} }). Serving it on the LAN directly:
+change -listen to 0.0.0.0:7317 (token login is already on).
+
+Only a human can: choose the hub and its DNS name, and provide the TLS
+certificate and key for that name (e.g. tailscale cert, a private CA, or
+an ACME client) at /etc/swarmwatch/tls/cert.pem and key.pem.
+
+  # 1. user, directories, secrets (created once; values never printed)
+  sudo install -m 0755 "$(command -v swarmwatch)" /usr/local/bin/swarmwatch
+  id swarmwatch >/dev/null 2>&1 || sudo useradd --system --home-dir /var/lib/swarmwatch --shell /usr/sbin/nologin swarmwatch
+  sudo install -d -m 0750 -o root -g swarmwatch /etc/swarmwatch /etc/swarmwatch/api-tokens /etc/swarmwatch/tls
+  sudo sh -c 'test -s /etc/swarmwatch/swarmwatch.env || (umask 077; printf "SWARMWATCH_INGEST_TOKEN=%s\n" "$(openssl rand -hex 24)" > /etc/swarmwatch/swarmwatch.env)'
+  sudo sh -c 'test -s /etc/swarmwatch/api-tokens/admin || (umask 027; printf "admin:%s\n" "$(openssl rand -hex 32)" > /etc/swarmwatch/api-tokens/admin)'
+  sudo chgrp -R swarmwatch /etc/swarmwatch/api-tokens /etc/swarmwatch/tls
+  sudo chmod 0640 /etc/swarmwatch/tls/key.pem     # after the human put cert.pem and key.pem there
+
+  # 2. the unit (hardened; StateDirectory creates /var/lib/swarmwatch and
+  #    /var/lib/swarmwatch-backups owned by the swarmwatch user)
+  sudo tee /etc/systemd/system/swarmwatch.service >/dev/null <<'EOF'
+  [Unit]
+  Description=swarmwatch hub
+  Wants=network-online.target
+  After=network-online.target
+
+  [Service]
+  User=swarmwatch
+  Group=swarmwatch
+  # SWARMWATCH_INGEST_TOKEN=<token> (0600 root; systemd reads it, serve gets it as env)
+  EnvironmentFile=/etc/swarmwatch/swarmwatch.env
+  ExecStart=/usr/local/bin/swarmwatch serve \
+    -data-dir /var/lib/swarmwatch \
+    -listen 127.0.0.1:7317 \
+    -otlp-grpc 0.0.0.0:4317 -otlp-http 0.0.0.0:4318 \
+    -otlp-tls-cert /etc/swarmwatch/tls/cert.pem -otlp-tls-key /etc/swarmwatch/tls/key.pem \
+    -auth-mode token -auth-tokens-dir /etc/swarmwatch/api-tokens \
+    -backup-dir /var/lib/swarmwatch-backups -backup-keep 14 \
+    -min-free-disk-percent 5 -shutdown-delay 2s
+  StateDirectory=swarmwatch swarmwatch-backups
+  StateDirectoryMode=0700
+  UMask=0077
+  Restart=on-failure
+  RestartSec=5
+  TimeoutStopSec=40
+  LimitNOFILE=65536
+  NoNewPrivileges=yes
+  CapabilityBoundingSet=
+  AmbientCapabilities=
+  ProtectSystem=strict
+  ProtectHome=yes
+  PrivateTmp=yes
+  PrivateDevices=yes
+  ProtectKernelTunables=yes
+  ProtectKernelModules=yes
+  ProtectKernelLogs=yes
+  ProtectControlGroups=yes
+  ProtectClock=yes
+  ProtectHostname=yes
+  ProtectProc=invisible
+  RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+  RestrictNamespaces=yes
+  RestrictRealtime=yes
+  RestrictSUIDSGID=yes
+  LockPersonality=yes
+  MemoryDenyWriteExecute=yes
+  SystemCallArchitectures=native
+  SystemCallFilter=@system-service
+  SystemCallFilter=~@privileged
+  SystemCallErrorNumber=EPERM
+
+  [Install]
+  WantedBy=multi-user.target
+  EOF
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now swarmwatch
+  sudo systemctl restart swarmwatch   # picks up a changed unit, binary or token
+
+  # 3. verify on the hub (tokens stay inside the root shell; HUB = the
+  #    certificate's name; add -ca-file /etc/swarmwatch/tls/ca.pem for a private CA)
+  HUB=hub.example.lan
+  sudo sh -c 'set -a; . /etc/swarmwatch/swarmwatch.env; SWARMWATCH_API_TOKEN=$(cut -d: -f2 /etc/swarmwatch/api-tokens/admin); exec swarmwatch verify -wait 30s -url http://127.0.0.1:7317 -otlp-http "https://$1:4318" --json' sh "$HUB"
+
+  Teardown (data and backups kept in /var/lib/swarmwatch*):
+  sudo systemctl disable --now swarmwatch
+  sudo rm -f /etc/systemd/system/swarmwatch.service && sudo systemctl daemon-reload
+
+Senders on other machines: swarmwatch env -grpc https://$HUB:4317 claude-code
+plus OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <ingest token>" (see:
+swarmwatch help agents). One token per sender instead: -tokens-dir DIR with
+one file per sender (file name = source, content = its token); deleting a
+file revokes it within -token-reload-interval. More API users: one file per
+person in /etc/swarmwatch/api-tokens, content <role>:<token> (see:
+swarmwatch help auth). Logs: journalctl -u swarmwatch.
+
+-------------------------------------------------------------------------
+C. DOCKER (one container; ports published on 127.0.0.1 only)
+
+The image runs as UID 65532 and binds 0.0.0.0 inside the container, which
+counts as non-loopback: it needs an ingest token, and either TLS or
+SWARMWATCH_OTLP_INSECURE=1, and an auth mode. The settings below are safe
+ONLY because every port is published on 127.0.0.1. Exposing it beyond this
+machine is a human decision: use recipe B's TLS and token login instead.
+
+  IMG=ghcr.io/langstroth-ai/swarmwatch:<version>      # or: docker build -t swarmwatch:dev . in a checkout
+  docker volume create swarmwatch-data      # first mount copies the image's /var/lib/swarmwatch (owned by 65532)
+  mkdir -p ~/.config/swarmwatch && chmod 700 ~/.config/swarmwatch
+  test -s ~/.config/swarmwatch/docker.env || (umask 077; printf 'SWARMWATCH_INGEST_TOKEN=%s\n' "$(openssl rand -hex 24)" > ~/.config/swarmwatch/docker.env)
+  docker inspect swarmwatch >/dev/null 2>&1 || docker run -d --name swarmwatch --restart unless-stopped \
+    -v swarmwatch-data:/var/lib/swarmwatch \
+    --env-file ~/.config/swarmwatch/docker.env \
+    -e SWARMWATCH_AUTH_MODE=none -e SWARMWATCH_AUTH_ALLOW_UNAUTHENTICATED=1 -e SWARMWATCH_OTLP_INSECURE=1 \
+    -p 127.0.0.1:7317:7317 -p 127.0.0.1:4317:4317 -p 127.0.0.1:4318:4318 \
+    "$IMG"
+  docker exec swarmwatch swarmwatch verify -wait 30s --json
+
+  The container's environment already holds the ingest token, so verify
+  runs inside it. A new image: docker rm -f swarmwatch, then rerun the run
+  line (the volume keeps the data). Senders on this machine also need the
+  token: export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $(sed -n 's/^SWARMWATCH_INGEST_TOKEN=//p' ~/.config/swarmwatch/docker.env)"
+
+  Teardown (data kept in the volume):
+  docker rm -f swarmwatch
+  Destroy the data (only when asked): docker volume rm swarmwatch-data
+
+-------------------------------------------------------------------------
+D. KUBERNETES WITH HELM FROM THE OCI REGISTRY (no checkout)
+
+Needs kubectl, helm 3.8+, a kube context the human named, and the
+swarmwatch binary on the machine you run this from (for verify). The chart
+refuses unsafe combinations at render time (an exposed API without
+login, OTLP without a token); do not override them. The API/UI needs a
+login by default (auth.mode=token): the chart generates the Secret
+<release>-swarmwatch-api-tokens (swarmwatch-api-tokens for release
+"swarmwatch"), key admin, content admin:<token>, kept across upgrades and
+uninstall. helm get notes prints the command a human uses to read it
+(reading it is a human step); verify needs no token: it reports the login
+as required and checks that unauthenticated OTLP is refused.
+
+  CTX=<context>; NS=swarmwatch; REL=swarmwatch; CHART=oci://ghcr.io/langstroth-ai/charts/swarmwatch
+  kubectl --context $CTX create namespace $NS --dry-run=client -o yaml | kubectl --context $CTX apply -f -
+  # the OTLP ingest token Secret, created once from fresh randomness (value never printed)
+  kubectl --context $CTX -n $NS get secret swarmwatch-ingest >/dev/null 2>&1 || \
+    openssl rand -hex 24 | tr -d '\n' | kubectl --context $CTX -n $NS create secret generic swarmwatch-ingest --from-file=token=/dev/stdin
+  helm upgrade --install $REL $CHART --kube-context $CTX -n $NS \
+    --set ingest.token.existingSecret=swarmwatch-ingest --wait --timeout 5m
+  helm get notes $REL --kube-context $CTX -n $NS
+  helm test $REL --kube-context $CTX -n $NS --timeout 3m    # ingests a span with the token, in-cluster
+  kubectl --context $CTX -n $NS port-forward svc/swarmwatch-api 17317:7317 >/dev/null 2>&1 & PF1=$!
+  kubectl --context $CTX -n $NS port-forward svc/swarmwatch 14318:4318 >/dev/null 2>&1 & PF2=$!
+  swarmwatch verify -wait 30s -skip-ingest -url http://127.0.0.1:17317 -otlp-http http://127.0.0.1:14318 --json; rc=$?
+  kill $PF1 $PF2; test $rc = 0
+
+  Pin a chart version with --version <chart version>. Release names that do
+  not contain "swarmwatch" get Services named <release>-swarmwatch-api and
+  <release>-swarmwatch. verify -skip-ingest checks health, readiness, the
+  auth mode, and that OTLP without a token is refused (401); helm test has
+  already proven ingest with the token. Values: helm show values $CHART.
+
+  Teardown (PVCs and Secrets kept, so a reinstall finds the data):
+  helm uninstall $REL --kube-context $CTX -n $NS --wait
+  Destroy the data (only when asked): kubectl --context $CTX -n $NS delete pvc -l app.kubernetes.io/instance=$REL
+
+-------------------------------------------------------------------------
+E. KUBERNETES WITH hack/deploy (repository checkout)
+
+The scripted flow with scenarios (single-user, team-token, team-oidc),
+preflight checks, Secret creation, a server-side dry run, fail-closed
+verification and helm test. All scripts take --json and are idempotent;
+see AGENTS.md in the checkout for the rules and the human-only steps.
+
+  CTX=<context>; NS=swarmwatch; SC=team-token   # single-user (no login) only when asked for
+  hack/deploy/preflight.sh --context $CTX --namespace $NS --scenario $SC --json
+  hack/deploy/secrets.sh   --context $CTX --namespace $NS --scenario $SC --json
+  hack/deploy/install.sh   --context $CTX --namespace $NS --scenario $SC --json
+  hack/deploy/verify.sh    --context $CTX --namespace $NS --json
+  hack/deploy/teardown.sh  --context $CTX --namespace $NS --json   # keeps data and Secrets
+
+A checkout also has hack/deploy/local.sh (build, start, status, verify,
+stop) for a background local instance.

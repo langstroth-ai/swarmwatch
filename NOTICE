@@ -1,0 +1,13 @@
+swarmwatch
+Copyright 2026 The swarmwatch Authors
+
+This product includes software developed by third parties under their own
+licenses; see go.mod and ui/package.json for the dependency list. Notable:
+
+- OpenTelemetry Collector pdata (Apache-2.0), https://github.com/open-telemetry/opentelemetry-collector
+- modernc.org/sqlite (BSD-3-Clause), https://gitlab.com/cznic/sqlite
+- Prometheus common (Apache-2.0), https://github.com/prometheus/common
+- gRPC-Go (Apache-2.0), https://github.com/grpc/grpc-go
+- LiteLLM model price data (MIT), https://github.com/BerriAI/litellm —
+  a pruned, pinned snapshot of model_prices_and_context_window.json is
+  embedded in internal/cost/seed (provenance in litellm.meta.json)

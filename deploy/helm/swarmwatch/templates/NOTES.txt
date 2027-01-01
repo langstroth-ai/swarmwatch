@@ -1,0 +1,49 @@
+swarmwatch ({{ .Values.storage.backend }}) in {{ .Release.Namespace }}.
+  UI/API (auth.mode {{ .Values.auth.mode }}{{ if eq .Values.auth.mode "none" }}, no login, ClusterIP only{{ end }}): http://{{ include "swarmwatch.fullname" . }}-api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.api.port }}
+{{- if .Values.api.ingress.enabled }}
+{{- range .Values.api.ingress.hosts }}
+  UI/API (Ingress): https://{{ .host }}/
+{{- end }}
+{{- end }}
+{{- if .Values.ingest.grpc.enabled }}
+  OTLP gRPC: http://{{ include "swarmwatch.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ingest.grpc.port }}
+{{- end }}
+{{- if .Values.ingest.http.enabled }}
+  OTLP HTTP: http://{{ include "swarmwatch.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ingest.http.port }}
+{{- end }}
+  Senders: OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <their token>" (a token from
+  ingest.token.existingSecret or their own key in ingest.tokens.existingSecret).
+  OTLP is admitted from this namespace only unless networkPolicy.ingressFrom lists more.
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "swarmwatch.fullname" . }}-api 7317:{{ .Values.api.port }}
+{{- if eq .Values.auth.mode "token" }}
+
+  Sign in: open the UI and paste a token at /auth/login, or send
+  "Authorization: Bearer <token>" to the API. Tokens live in Secret
+  {{ include "swarmwatch.apiTokensSecret" . }} (one key per user, value <role>:<token>).
+{{- if not .Values.auth.token.existingSecret }}
+  The chart generated an admin token (kept across upgrades and uninstall).
+  Read it without echoing it to the terminal, e.g. into your clipboard:
+    kubectl -n {{ .Release.Namespace }} get secret {{ include "swarmwatch.apiTokensSecret" . }} \
+      -o jsonpath='{.data.admin}' | base64 -d | cut -d: -f2- | pbcopy   # or xclip, wl-copy
+  Add people or automation with their own key (kubectl patch, value
+  <viewer|editor|admin>:<32+ chars>); delete a key to revoke it within 10s.
+  With helm template / GitOps (no lookup) every render makes a new token:
+  create the Secret yourself and set auth.token.existingSecret instead.
+{{- end }}
+{{- end }}
+{{- if eq .Values.auth.mode "none" }}
+
+  WARNING: auth.mode=none. The UI/API has NO login: anyone who can reach the
+  {{ include "swarmwatch.fullname" . }}-api Service (or a port-forward to it) reads every
+  run, agent and cost. It stays ClusterIP and the NetworkPolicy is its only
+  boundary. Use auth.mode=token (the default) unless that is intended.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.restrictEgress (not .Values.networkPolicy.extraEgress) (or .Values.scrape.targets .Values.scrape.configJson) }}
+
+  WARNING: egress is restricted to DNS and networkPolicy.extraEgress is empty, but
+  scrape targets are configured: add them to networkPolicy.extraEgress or scrapes fail.
+{{- end }}
+{{- if not .Values.image.digest }}
+
+  The image is not pinned by digest; set image.digest (and image.requireDigest=true) for production.
+{{- end }}

@@ -1,0 +1,37 @@
+# OTLP ingest (service.type).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "swarmwatch.fullname" . }}
+  labels:
+    {{- include "swarmwatch.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    {{- if .Values.ingest.grpc.enabled }}
+    - { name: otlp-grpc, port: {{ .Values.ingest.grpc.port }}, targetPort: otlp-grpc, appProtocol: grpc }
+    {{- end }}
+    {{- if .Values.ingest.http.enabled }}
+    - { name: otlp-http, port: {{ .Values.ingest.http.port }}, targetPort: otlp-http }
+    {{- end }}
+  selector:
+    {{- include "swarmwatch.selectorLabels" . | nindent 4 }}
+---
+# The API/UI, never on the OTLP Service. ClusterIP unless auth.mode is not
+# none and TLS fronts it (checked in api-ingress.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "swarmwatch.fullname" . }}-api
+  labels:
+    {{- include "swarmwatch.labels" . | nindent 4 }}
+  {{- with .Values.api.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ default "ClusterIP" .Values.api.service.type }}
+  ports:
+    - { name: api, port: {{ .Values.api.port }}, targetPort: api }
+  selector:
+    {{- include "swarmwatch.selectorLabels" . | nindent 4 }}

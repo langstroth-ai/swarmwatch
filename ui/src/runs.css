@@ -1,0 +1,67 @@
+/* Runs list rows and the turn drawer. Colours come only from the shared
+   tokens and status classes in styles.css, so palette changes apply here. */
+
+/* whole-row click; the first cell keeps a real link for the keyboard */
+tr.row-link { cursor: pointer; }
+.run-name a { font-weight: 600; }
+.run-fp { display: block; font-size: 12.5px; white-space: normal; min-width: 22ch; max-width: 42ch; }
+
+/* filters above the list: quiet, and in the URL like the other view state */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 0 8px; }
+.filter { display: inline-flex; align-items: center; gap: 4px; }
+.filter.quiet { margin-left: auto; cursor: pointer; }
+
+/* phone-only parts of the first cell: status, when, and runtime · model · host */
+.run-line { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.run-glyph, .run-when, .run-meta { display: none; }
+@media (max-width: 640px) {
+  table.runs .col-wide, table.runs .col-host { display: none; }
+  table.runs td.run-name { white-space: normal; width: 100%; }
+  .run-line { display: flex; width: 100%; }
+  .run-glyph { display: inline; }
+  .run-when { display: inline; margin-left: auto; white-space: nowrap; }
+  .run-meta { display: block; overflow-wrap: anywhere; }
+  .run-fp { min-width: 0; }
+  .run-model { display: none; }
+}
+
+/* tree health strip: one brood cell per run */
+.health { display: inline-flex; align-items: center; gap: 6px; }
+.health-cells { display: inline-flex; flex-wrap: wrap; gap: 2px; max-width: 170px; }
+.health-bad { font-weight: 600; color: var(--fg); }
+
+/* failures-only toggle on the run tree */
+.tree-filter { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 6px; cursor: pointer; }
+
+/* turn drawer: a right-hand panel, full width on a phone */
+.drawer-backdrop { position: fixed; inset: 0; z-index: 20; background: rgb(0 0 0 / 0.28); display: flex; justify-content: flex-end; animation: drawer-fade 120ms ease-out; }
+.drawer { width: min(620px, 100vw); height: 100%; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); color: var(--fg); border-left: 1px solid var(--line); padding: 12px 16px 24px; }
+.drawer:focus { outline: none; }
+.drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; position: sticky; top: -12px; background: var(--bg); padding: 12px 0 6px; margin-top: -12px; }
+.drawer-head h2 { margin: 0; }
+.drawer-close { background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); font-size: 20px; line-height: 1; min-width: 36px; min-height: 36px; cursor: pointer; }
+@keyframes drawer-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .drawer-backdrop { animation: none; } }
+
+/* steps: offset, kind, what, duration, and a small bar on the turn's timeline */
+ol.steps { list-style: none; padding: 0; margin: 4px 0 8px; }
+.step { display: grid; grid-template-columns: 4.5em 3.6em minmax(0, 1fr) 4.5em; column-gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.step-at, .step-dur { color: var(--muted); font-variant-numeric: tabular-nums; }
+.step-what { overflow-wrap: anywhere; }
+.step-what .badge { margin-left: 6px; }
+.step-served { display: block; }
+.step-kind { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; text-align: center; }
+.kind-wait { border-style: dashed; }
+.step-track { grid-column: 3 / 5; position: relative; height: 4px; margin-top: 4px; background: var(--line); border-radius: 2px; }
+.step-bar { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--s1); }
+.bar-tool, .bar-mcp { background: var(--fg2); }
+.bar-wait { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px); }
+
+@media (max-width: 760px) {
+  .step { grid-template-columns: 4em 3.4em minmax(0, 1fr); }
+  .step-dur { grid-column: 3; }
+  .step-track { grid-column: 1 / 4; }
+}
+@media (forced-colors: active) {
+  .step-bar { forced-color-adjust: none; background: CanvasText; }
+}

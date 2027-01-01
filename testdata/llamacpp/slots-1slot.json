@@ -1,0 +1,25 @@
+[
+ {
+  "id": 0,
+  "n_ctx": 32768,
+  "speculative": true,
+  "is_processing": false,
+  "id_task": 63750,
+  "n_prompt_tokens": 9451,
+  "n_prompt_tokens_processed": 0,
+  "n_prompt_tokens_cache": 0,
+  "next_token": [
+   {
+    "has_next_token": false,
+    "has_new_line": false,
+    "n_remain": -1,
+    "n_decoded": 0
+   }
+  ],
+  "params": {
+   "n_predict": -1,
+   "stream": true,
+   "speculative.types": "none,ngram-mod"
+  }
+ }
+]

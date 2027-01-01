@@ -1,0 +1,34 @@
+# build output
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# local data
+*.db
+*.db-shm
+*.db-wal
+/captures/
+*.capture.jsonl
+
+# ui
+/ui/node_modules/
+/ui/dist/*
+!/ui/dist/.gitkeep
+
+# editors / OS
+.DS_Store
+.idea/
+.vscode/
+/ui/*.tsbuildinfo
+
+# Agent state stays private: only the two deploy skills' SKILL.md files under
+# .claude/ are committed (settings, other skills, notes and worktrees are not).
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/swarmwatch-deploy-k8s/
+!.claude/skills/swarmwatch-run-local/
+.claude/skills/swarmwatch-*/*
+!.claude/skills/swarmwatch-*/SKILL.md

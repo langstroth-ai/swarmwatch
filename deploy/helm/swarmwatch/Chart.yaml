@@ -1,0 +1,11 @@
+apiVersion: v2
+name: swarmwatch
+description: swarmwatch in one pod - OTLP ingest, run trees and the cost ledger on SQLite. ClickHouse and Prometheus values are reserved for a future multi-node layout.
+type: application
+# The chart and the image are released and upgraded together. version and
+# appVersion are always equal, and appVersion is the image tag the chart
+# deploys by default (image.tag empty). Bump both in the same commit as the
+# image release; ci/render-test.sh fails if they differ.
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"

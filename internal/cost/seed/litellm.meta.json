@@ -1,0 +1,9 @@
+{
+  "source": "https://raw.githubusercontent.com/BerriAI/litellm/534ef43526b66ee3e8498be684e834f059bb682e/model_prices_and_context_window.json",
+  "commit": "534ef43526b66ee3e8498be684e834f059bb682e",
+  "commit_date": "2026-11-13T20:20:18Z",
+  "upstream_sha256": "30e0bc6114b48e7b36f293909a1dd5238a9a3dc01bcdb5cdaf9f3adff4e1e2ee",
+  "models": 4061,
+  "license": "MIT (BerriAI/litellm)",
+  "generated_for": "swarmwatch internal/cost seed"
+}

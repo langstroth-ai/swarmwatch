@@ -1,0 +1,30 @@
+# Example overlay for the team-oidc scenario. A HUMAN fills this in (it holds
+# no secrets, but every value is a decision: the identity provider, who is
+# admin, the public host name and its TLS certificate).
+#   hack/deploy/install.sh --context <ctx> --scenario team-oidc --values my-oidc.yaml
+auth:
+  oidc:
+    issuer: https://id.example.com
+    clientId: swarmwatch
+    redirectUrl: https://swarmwatch.example.com/auth/callback
+  roles:
+    admin: [swarmwatch-admins]
+    viewer: [engineering]
+api:
+  ingress:
+    enabled: true
+    className: nginx
+    hosts:
+      - host: swarmwatch.example.com
+    tls:
+      - secretName: swarmwatch-tls
+        hosts: [swarmwatch.example.com]
+networkPolicy:
+  # The ingress controller's namespace may reach the API.
+  apiFrom:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+  # The server must reach the issuer (discovery + JWKS) over HTTPS.
+  extraEgress:
+    - to:
+        - ipBlock: {cidr: 203.0.113.10/32}
+      ports: [{port: 443, protocol: TCP}]

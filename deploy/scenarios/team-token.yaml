@@ -1,0 +1,16 @@
+# Scenario team-token: a team on Kubernetes without an identity provider.
+# Per-person bearer tokens (viewer/editor/admin) in swarmwatch-api-tokens;
+# ClusterIP + port-forward until a human chooses an exposure (Ingress host,
+# DNS and TLS: see AGENTS.md, "Steps only a human can do").
+# Secrets come from hack/deploy/secrets.sh (never put values here).
+ingest:
+  token:
+    existingSecret: swarmwatch-ingest
+salt:
+  existingSecret: swarmwatch-salt
+auth:
+  mode: token
+  token:
+    existingSecret: swarmwatch-api-tokens
+backup:
+  enabled: true

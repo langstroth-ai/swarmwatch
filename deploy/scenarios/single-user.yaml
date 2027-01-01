@@ -1,0 +1,18 @@
+# Scenario single-user: one person on any cluster. No login, chosen
+# explicitly (hack/deploy and the chart default to token; NOTES prints a
+# WARNING for none). Nothing authenticates API reads or writes: anyone who
+# can reach the API Service can read every run and change settings. The
+# Service stays ClusterIP and you use it through kubectl port-forward, but
+# that is not a lock: anyone with port-forward rights in the namespace, and
+# every pod the NetworkPolicy lets in, reaches it too. The NetworkPolicy is
+# the only boundary, so this is safe only where it is enforced: install.sh
+# probes enforcement and stops (exit 4) when it is not proven. Prefer
+# team-token unless no login is really wanted.
+# Secrets come from hack/deploy/secrets.sh (never put values here).
+ingest:
+  token:
+    existingSecret: swarmwatch-ingest
+salt:
+  existingSecret: swarmwatch-salt
+auth:
+  mode: none

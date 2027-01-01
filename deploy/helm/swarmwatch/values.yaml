@@ -1,0 +1,407 @@
+# swarmwatch, small tier: one pod, SQLite on a PVC.
+
+image:
+  repository: ghcr.io/langstroth-ai/swarmwatch
+  # Leave empty: it defaults to the chart's appVersion, the image released
+  # with this chart. The chart and image are upgraded together; a set tag
+  # (or digest) is kept by helm upgrade --reuse-values and goes stale.
+  # Set it only for local builds (kind: tag dev).
+  tag: ""
+  # Pin the image by digest in production (a tag can be moved; a digest
+  # cannot). Get it with: crane digest <repo>:<tag>, or
+  # docker buildx imagetools inspect <repo>:<tag>. When set it wins over tag.
+  digest: ""       # e.g. sha256:3f1e...
+  # Refuse to render unless digest is set (recommended for production and
+  # GitOps; off by default so local kind builds with a tag keep working).
+  requireDigest: false
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Storage tier. "sqlite" is the only implemented backend; the clickhouse block
+# is reserved for the cluster tier (docs/PLAN.md phase 3) and rendering it
+# fails until the backend exists.
+storage:
+  backend: sqlite
+  sqlite:
+    persistence:
+      enabled: true
+      size: 2Gi
+      storageClass: ""
+  clickhouse:
+    url: ""
+    existingSecret: ""
+    database: swarmwatch
+
+# Identity-hash salt. Emails, account ids and Ligus ids are stored as HMACs
+# under a per-install salt; a different salt gives different hashes, so
+# history before and after a salt change no longer joins (the server refuses
+# to start on a database written with another salt unless
+# -allow-salt-change is passed in extraArgs).
+# By default the salt is generated once on the data PVC. Keep it in a Secret
+# instead so it survives losing the PVC (and so a restore onto a fresh
+# volume keeps the same hashes):
+#   openssl rand -hex 16 | tr -d '\n' | kubectl -n <ns> create secret generic swarmwatch-salt --from-file=salt=/dev/stdin
+# Moving an existing install to a Secret: copy the current salt out first
+#   kubectl -n <ns> exec <release>-0 -- cat /var/lib/swarmwatch/salt
+salt:
+  existingSecret: ""
+  existingSecretKey: salt
+
+# With storage.sqlite.persistence.enabled=false and no salt.existingSecret,
+# every pod restart generates a new salt: all identity hashes change and the
+# data is lost anyway. The chart refuses that combination unless you set this
+# to say so explicitly (demos, CI).
+ephemeralIdentity: false
+
+ingest:
+  # OTLP ingest needs a bearer token; set token.existingSecret, or
+  # tokens.existingSecret, or both. Both are mounted as files (0400), never
+  # environment variables. The chart generates no Secret (that used lookup,
+  # which regenerates under helm template and GitOps):
+  #   openssl rand -hex 24 | tr -d '\n' | kubectl -n <ns> create secret generic swarmwatch-ingest \
+  #     --from-file=token=/dev/stdin
+  # One shared token (SWARMWATCH_INGEST_TOKEN_FILE).
+  token:
+    existingSecret: ""
+    existingSecretKey: token
+  # Per-source tokens (SWARMWATCH_INGEST_TOKENS_DIR): one key per sender
+  # (the key names the source, the value is its token), so one sender can be
+  # revoked without rotating the others:
+  #   (umask 077; d=$(mktemp -d); for k in ws-acme ci; do openssl rand -hex 24 | tr -d '\n' > "$d/$k"; done
+  #    kubectl -n <ns> create secret generic swarmwatch-sources --from-file="$d"; rm -rf "$d")
+  # Hot reload: swarmwatch re-reads both token mounts every
+  # tokenReloadInterval and applies added or deleted (revoked) keys without a
+  # restart. The kubelet propagates a Secret update to the mount within about
+  # a minute (its sync period plus cache TTL), so a revocation is in force
+  # within roughly a minute and a half. A broken update (a blank value) is
+  # ignored and the previous tokens stay in force; a reload never turns
+  # authentication off.
+  tokens:
+    existingSecret: ""
+  # Admission. Worst-case request memory is about
+  # maxInFlight x maxBody x 16 (decoded pdata plus the normalised batch for an
+  # attribute-dense request; typical payloads are far lower), so these and
+  # resources.limits.memory are sized together: 8 x 8MiB x 16 = 1GiB.
+  # Requests beyond maxInFlight get a retryable 503 / UNAVAILABLE; a body over
+  # maxBody gets 413, which senders do not retry, so keep it above your
+  # senders' largest batch (collector batch processors: send_batch_max_size).
+  maxInFlight: 8
+  maxBody: 8MiB
+  # -token-reload-interval; "0s" disables hot reload.
+  tokenReloadInterval: 10s
+  grpc:
+    enabled: true
+    port: 4317
+  http:
+    enabled: true
+    port: 4318
+  # TLS for OTLP (both receivers). The binary refuses plaintext OTLP on a
+  # non-loopback address unless SWARMWATCH_OTLP_INSECURE=1; without TLS the
+  # chart sets that variable (ClusterIP only). With existingSecret (a
+  # kubernetes.io/tls Secret) the chart mounts it and passes
+  # -otlp-tls-cert/-otlp-tls-key.
+  tls:
+    existingSecret: ""
+  # The OTLP URLs the UI's connect commands show (the "Connect" menu and
+  # the first-run welcome): where senders should send, not where the pod
+  # listens. Empty = the in-cluster Service DNS name,
+  # http(s)://<fullname>.<namespace>.svc.cluster.local:<port> (https when
+  # tls.existingSecret is set). Override for senders outside the cluster,
+  # e.g. a port-forward (http://127.0.0.1:14317) or a TLS proxy on a
+  # tailnet (https://box.tailnet.ts.net:4318). Base URLs only: no path,
+  # no credentials (senders send the ingest token as a header).
+  advertise:
+    grpc: ""   # -otlp-advertise-grpc
+    http: ""   # -otlp-advertise-http
+
+# Raw data retention (-retention, e.g. 720h). Empty = the binary default
+# (30 days raw; metrics are kept as 1m/1h rollups).
+retention: ""
+
+api:
+  port: 7317
+  # The API/UI Service (<fullname>-api). ClusterIP unless auth.mode is
+  # token, oidc or proxy AND TLS is in front: rendering refuses otherwise.
+  service:
+    type: ClusterIP
+    # LoadBalancer/NodePort only: set true to state that a TLS-terminating
+    # load balancer fronts the Service (swarmwatch itself serves plain HTTP).
+    tlsTerminated: false
+    annotations: {}
+  # Ingress for the API/UI. Needs auth.mode != none and tls. Add the ingress
+  # controller's namespace to networkPolicy.apiFrom.
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts: []
+    # - host: swarmwatch.example.com
+    tls: []
+    # - secretName: swarmwatch-tls
+    #   hosts: [swarmwatch.example.com]
+
+# API/UI authentication (docs/adr/0007-api-auth.md). The default is
+# "token" with one generated admin token (see NOTES after install). Secrets
+# are mounted as files, never values or env; the only Secret the chart makes
+# is that generated token Secret.
+# The cluster's DNS domain, for the Service names the API answers on in
+# auth.mode none.
+clusterDomain: cluster.local
+
+auth:
+  # token | oidc | proxy | none. "none" has no login and must be set
+  # explicitly: the API Service stays ClusterIP, the chart passes
+  # -auth-allow-unauthenticated, and NOTES prints a WARNING.
+  mode: token
+  # none only: extra Host names (host or host:port) the API answers on
+  # besides the API Service's own names, loopback names and IP addresses,
+  # e.g. the name a reverse proxy in front forwards. Others get 421 (DNS
+  # rebinding).
+  allowedHosts: []
+  # token: one key per user or automation, value <role>:<token>
+  # (viewer | editor | admin; tokens of 32+ characters). Re-read every 10s,
+  # so deleting a key revokes it (and its sessions) without a restart.
+  # existingSecret empty: the chart creates <fullname>-api-tokens with one
+  # key "admin" (admin:<48 random characters>), reused on helm upgrade via
+  # lookup and kept on uninstall (helm.sh/resource-policy: keep). With
+  # helm template / GitOps lookup is empty, so create the Secret yourself:
+  #   printf 'admin:%s' "$(openssl rand -hex 32)" | kubectl -n <ns> create secret generic swarmwatch-api-tokens \
+  #     --from-file=me=/dev/stdin
+  token:
+    existingSecret: ""
+  oidc:
+    # With networkPolicy.restrictEgress, list the issuer in
+    # networkPolicy.extraEgress (refused at render otherwise).
+    issuer: ""          # https://id.example.com (Pocket ID, Dex, Keycloak realm, https://accounts.google.com)
+    clientId: ""
+    redirectUrl: ""     # https://<api.ingress host>/auth/callback
+    clientSecret:
+      existingSecret: ""
+      existingSecretKey: client-secret
+    scopes: [openid, profile, email, groups]
+    # Audiences accepted on bearer JWTs for automation; default the client id.
+    audiences: []
+    algs: [RS256, ES256]
+    # Claim holding groups/roles; dotted paths reach nested claims
+    # (Keycloak: realm_access.roles).
+    rolesClaim: groups
+  # Group -> role mapping for oidc and proxy; the highest match wins.
+  roles:
+    admin: []
+    editor: []
+    viewer: []
+    default: ""         # role when no group matches; empty denies
+  proxy:
+    # Addresses of the authenticating proxy (e.g. oauth2-proxy pods' CIDR).
+    # Identity headers from any other peer are ignored. In token and oidc
+    # mode behind an Ingress, set the ingress controller's pod CIDR here so
+    # login rate limits are charged per client (X-Forwarded-For), not to the
+    # controller as a whole.
+    cidrs: []
+    userHeader: X-Forwarded-User
+    groupsHeader: X-Forwarded-Groups
+    # Host names (host or host:port) identity headers are believed on.
+    # Required when cidrs is loopback (a kubectl port-forward, a sidecar,
+    # tailscale serve in front of a port-forward): every local process and
+    # any page that rebinds a DNS name to 127.0.0.1 reach loopback too, but
+    # a browser cannot forge Host. Tailscale serve example:
+    #   mode: proxy
+    #   proxy: {cidrs: [127.0.0.1/32], userHeader: Tailscale-User-Login,
+    #           groupsHeader: Tailscale-User-Login,
+    #           hosts: [box.tailnet.ts.net:7417]}
+    #   roles: {viewer: [you@github]}
+    # With auth.token.existingSecret set, proxy mode also accepts its bearer
+    # tokens (automation, the statusline), mounted as in token mode.
+    hosts: []
+  # A bearer token that grants GET /metrics only (Prometheus needs no user).
+  metrics:
+    existingSecret: ""
+    existingSecretKey: token
+  sessionTTL: ""        # e.g. 8h; empty = binary default
+
+# Prometheus endpoints swarmwatch scrapes itself (inference servers and so
+# on): name, url, profile (generic | llamacpp | vllm | ollama).
+scrape:
+  interval: 15s
+  # Rendered as -scrape-config targets.json from a ConfigMap when set;
+  # targets[] below become repeated -scrape flags (both may be used).
+  configJson: ""
+  targets: []
+  # - { name: gpu0, url: "http://llama.models.svc.cluster.local:8080/metrics", profile: llamacpp }
+
+# Host names (display only; -hosts-config). sources maps a per-sender
+# ingest token's name (a key of ingest.tokens.existingSecret) to the machine
+# that sender runs on; it names records that carry no host.name. aliases
+# folds a machine's other names into one display name. Names only, never
+# tokens. Read at startup: a change rolls the pod.
+#   hosts:
+#     sources: { ws-acme: build-farm, ci: ci-runner }
+#     aliases: { work-laptop: [MacBook-Air-3] }
+hosts:
+  sources: {}
+  aliases: {}
+
+# Reserved for the cluster tier: read GPU and node metrics from an existing
+# Prometheus instead of scraping. Not wired yet.
+prometheus:
+  url: ""
+
+# The OTLP Service. The API/UI is always a separate Service
+# (<fullname>-api, see api.service); it is never exposed by this type.
+service:
+  type: ClusterIP
+
+# swarmwatch serves Prometheus metrics on the API port at /metrics (agent,
+# run, cost, inference and self-health families). Enabling the
+# ServiceMonitor needs the Prometheus Operator CRDs, and Prometheus's
+# namespace must be allowed in networkPolicy.apiFrom.
+serviceMonitor:
+  enabled: false
+  path: /metrics
+  interval: 30s
+  labels: {}
+
+# Self-health alert rules (Prometheus Operator): stale backups, low disk,
+# refused ingest, assembly lag. Needs the PrometheusRule CRD.
+prometheusRule:
+  enabled: false
+  labels: {}
+
+networkPolicy:
+  enabled: true
+  # Who may send OTLP. Empty = pods in the release namespace only. Add each
+  # sending namespace explicitly, e.g.
+  #   - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: agents}}
+  ingressFrom: []
+  # Who may reach the API/UI and /metrics. Empty = pods in the release
+  # namespace only; add your Prometheus namespace here when the
+  # ServiceMonitor is enabled, and the ingress controller's namespace when
+  # api.ingress is enabled.
+  apiFrom: []
+  # Egress is restricted by default: DNS to the cluster resolver only, plus
+  # whatever extraEgress lists. swarmwatch needs no other egress unless it
+  # scrapes inference servers or sends alert notifications, so list those:
+  #   extraEgress:
+  #     # scrape targets (scrape.targets / scrape.configJson)
+  #     - to:
+  #         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: models}}
+  #           podSelector: {matchLabels: {app: llama}}
+  #       ports: [{port: 8080, protocol: TCP}]
+  #     # alert webhooks / ntfy outside the cluster (-alerts config)
+  #     - to:
+  #         - ipBlock: {cidr: 203.0.113.10/32}
+  #       ports: [{port: 443, protocol: TCP}]
+  # Set restrictEgress: false only if your CNI cannot enforce egress rules.
+  restrictEgress: true
+  extraEgress: []
+  # The cluster DNS resolver: the only DNS peer allowed (port 53 to any
+  # address is an exfiltration channel).
+  dns:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        k8s-app: kube-dns
+
+# Disk pressure: below this much free space on the data volume (the larger
+# of the two), OTLP ingest is refused with retryable 503 / UNAVAILABLE so
+# senders keep their data and retry, scrapes are skipped, and the API,
+# /metrics, retention and alerting keep running. Resumes 10% above the
+# threshold. Size the PVC so the threshold leaves room for one
+# pre-migration copy of the database.
+diskGuard:
+  minFree: 256MiB
+  minFreePercent: 5
+
+# Backups (docs/adr/0006-resilience.md): the server snapshots the database
+# (VACUUM INTO, consistent while it runs) and the salt every interval into
+# swarmwatch-<time>/ directories and keeps the newest `keep`. Backups hold the
+# salt and every hashed identity: protect them like the data volume.
+backup:
+  enabled: false
+  interval: 6h
+  keep: 7
+  persistence:
+    # A separate PVC (recommended: survives losing or corrupting the data
+    # PVC). Created by the chart with helm.sh/resource-policy: keep, or bring
+    # your own with existingClaim. false = a backups/ directory on the data
+    # PVC, which only protects against bad migrations and corruption.
+    enabled: true
+    existingClaim: ""
+    size: 4Gi
+    storageClass: ""
+  # Restore drill / recovery: set restoreFrom ("latest", or one backup's
+  # directory name) and a new restoreId, then helm upgrade. An init container
+  # restores before the server starts (the current database is moved aside,
+  # not deleted), once per restoreId, so restarts don't restore again.
+  restoreFrom: ""
+  restoreId: ""
+  # Off-cluster copies: a CronJob runs stock rclone (`rclone copy`, add-only) over the
+  # backup PVC to any rclone remote (S3, GCS, B2, SFTP, ...). It is scheduled
+  # on the server's node (the PVC is ReadWriteOnce) and mounts it read-only.
+  # Create the config first:
+  #   kubectl -n <ns> create secret generic swarmwatch-rclone --from-file=rclone.conf
+  offsite:
+    enabled: false
+    schedule: "30 */6 * * *"
+    remote: ""                # e.g. s3:my-bucket/swarmwatch
+    rcloneConfigSecret: ""    # Secret with key rclone.conf
+    image: rclone/rclone:1.68.2   # pin by digest in production (rclone/rclone@sha256:...; required with image.requireDigest)
+    # The job runs rclone copy (never deletes off-site): expire old backups
+    # with the bucket's lifecycle rules. With networkPolicy.enabled its pod
+    # gets its own NetworkPolicy: no ingress, egress to the cluster resolver
+    # and to this list (default: HTTPS anywhere, for S3/GCS/B2/Azure). For
+    # SFTP add port 22; for an in-cluster MinIO, its pods and port.
+    egress:
+      - ports:
+          - { port: 443, protocol: TCP }
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { cpu: 500m, memory: 256Mi }
+
+# Graceful shutdown on SIGTERM: readiness (/api/v1/readyz) turns 503 for
+# delaySeconds so the Services stop routing, then OTLP and API stop accepting
+# and in-flight requests, the final assembly and the ledger flush get up to
+# timeoutSeconds, then the WAL is checkpointed. terminationGracePeriodSeconds
+# is delaySeconds + timeoutSeconds + 5.
+shutdown:
+  delaySeconds: 5
+  timeoutSeconds: 20
+
+# Probes. The startup probe covers schema migrations (and the pre-migration
+# backup) on first start after an upgrade: liveness and readiness only begin
+# once it passes. Budget = periodSeconds x failureThreshold (default 10 min);
+# raise failureThreshold for a large database on slow storage.
+startupProbe:
+  periodSeconds: 5
+  failureThreshold: 120
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { cpu: "1", memory: 1Gi }   # see ingest.maxInFlight / maxBody
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+extraArgs: []
+extraEnv: []
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

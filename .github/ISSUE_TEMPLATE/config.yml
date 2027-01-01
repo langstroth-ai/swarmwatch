@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions
+    url: https://github.com/langstroth-ai/swarmwatch/discussions
+    about: Ask and answer questions in GitHub Discussions, not in issues.
+  - name: Report a security vulnerability
+    url: https://github.com/langstroth-ai/swarmwatch/security/advisories/new
+    about: Please report security issues privately, never in a public issue.
+  - name: Documentation
+    url: https://github.com/langstroth-ai/swarmwatch#readme
+    about: Install, deployment, connecting agents, auth modes and privacy defaults.

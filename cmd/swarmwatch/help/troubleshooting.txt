@@ -1,0 +1,124 @@
+TROUBLESHOOTING
+
+Start with the end-to-end check; each failed check carries a fix:
+  swarmwatch verify --json          (add -url/-otlp-http for other addresses)
+  swarmwatch status --json          (read-only: health, auth mode, run count)
+serve logs to stderr: the terminal, ~/.swarmwatch/serve.log (launchd recipe),
+journalctl -u swarmwatch (systemd), docker logs swarmwatch, or
+kubectl logs <release>-0. Its own health is on /metrics
+(swarmwatch_ingest_requests_accepted_total, ..._rejected_total,
+swarmwatch_disk_low, swarmwatch_assembly_pending_sessions, ...).
+
+PORT IN USE: "bind: address already in use"
+  Another serve (or record) already has 7317, 4317 or 4318.
+  Check: lsof -nP -iTCP:7317 -sTCP:LISTEN   (Linux: ss -ltnp | grep 7317)
+  Fix: stop the other process, or use other ports everywhere:
+    swarmwatch serve -listen 127.0.0.1:17317 -otlp-grpc 127.0.0.1:14317 -otlp-http 127.0.0.1:14318
+    swarmwatch verify -url http://127.0.0.1:17317 -otlp-http http://127.0.0.1:14318
+    eval "$(swarmwatch env -grpc http://127.0.0.1:14317 -http http://127.0.0.1:14318 claude-code)"
+
+DATA DIRECTORY IN USE: "the data directory is in use by another swarmwatch process"
+  One serve (or restore) owns a data directory. Stop the other one, or give
+  this one its own: -data-dir "$(mktemp -d)" for a throwaway instance.
+
+REFUSED NON-LOOPBACK BIND (serve exits at start)
+  "auth mode none on a non-loopback listener ..."
+    -listen is not 127.0.0.1/localhost and nobody has to log in. Use
+    -auth-mode token (see: swarmwatch help auth), keep -listen on loopback
+    (reach it with ssh -L or kubectl port-forward), or, only when nothing but
+    a port-forward or a ClusterIP Service reaches the port,
+    -auth-allow-unauthenticated.
+  "refusing plaintext OTLP on a non-loopback address ..."
+    Give -otlp-tls-cert and -otlp-tls-key. -otlp-insecure is only for a
+    TLS-terminating proxy in front or a private cluster network.
+  "refusing unauthenticated OTLP on a non-loopback address ..."
+    Give -token, -token-file or -tokens-dir. -otlp-no-auth is only for an
+    authenticating proxy in front.
+  "-api-token (SWARMWATCH_API_TOKEN) only applies to -auth-mode none"
+    In token/oidc/proxy mode, unset SWARMWATCH_API_TOKEN in serve's
+    environment; give automation its own token file with a role instead.
+  Agents: never add the escape hatches to make an install pass; report the
+  message and ask the human.
+
+401 ON OTLP EXPORT (the agent's exporter logs 401 / Unauthenticated)
+  serve requires an ingest token and the sender sent none or a wrong one.
+  Senders: OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <ingest token>".
+  Check the server side with the same token:
+    SWARMWATCH_INGEST_TOKEN_FILE=<file holding the token> swarmwatch verify -otlp-http <url> --json
+  With -tokens-dir, each file is one sender's token; a deleted file is
+  revoked within -token-reload-interval. Ingest tokens and API tokens are
+  different things (see: swarmwatch help auth).
+
+401/403/421 ON THE API OR UI
+  401: login needed (token/oidc/proxy mode): SWARMWATCH_API_TOKEN for the
+       CLI, /auth/login for a browser. A token file reads <role>:<token>;
+       send only the token. Which mode? swarmwatch status.
+  403 "forbidden: needs role ...": the token's role is too low (plan-window
+       posts from statusline need admin).
+  403 "writes are disabled on a non-loopback listener without -api-token":
+       mode none off loopback; set -api-token, or use token mode.
+  421 "host not allowed on a loopback listener": a reverse proxy forwarded
+       its own Host name to a loopback -listen. Make it send Host
+       127.0.0.1:7317 (Caddy: header_up Host {upstream_hostport}).
+  Browser login works but the session is lost: a TLS-terminating proxy
+  that does not send X-Forwarded-Proto: https makes serve set a non-Secure
+  cookie while the browser is on https; configure the proxy to send it.
+
+SALT MISMATCH: "the install salt differs from the one this database was written with"
+  The database was written under another salt: a lost or regenerated
+  <data-dir>/salt, a different -salt-file / SWARMWATCH_SALT_FILE, or a
+  restored database without its salt. Put the original salt back (from the
+  backup it came with: swarmwatch help backup), or point -salt-file at it.
+  -allow-salt-change starts anyway but old and new identity hashes never
+  join; agents must not pass it without the human.
+
+DISK FULL: OTLP gets 503 (gRPC UNAVAILABLE); log "disk space low: refusing ingest"
+  The data volume has less free space than -min-free-disk (default 256MiB)
+  or -min-free-disk-percent. Senders retry, so nothing is lost while they
+  buffer. Check: df -h <data-dir>; swarmwatch_disk_low on /metrics.
+  Fix: free space or grow the volume (ingest resumes within seconds);
+  shorten raw retention with -retention (e.g. 168h); move -backup-dir to
+  another disk; prune backups with swarmwatch backup -out DIR -keep N.
+  A 503 with enough disk is overload: raise -otlp-max-inflight, or the
+  database failed (see the log). 413 means a request over -otlp-max-body.
+
+NO RUNS APPEAR
+  1. Is anything arriving? swarmwatch status (runs count), and on /metrics
+     swarmwatch_ingest_requests_accepted_total. verify proves the server
+     side works; then the problem is the sender.
+  2. Was the agent started from a shell with the variables set? Check:
+       env | grep -E 'OTEL_|CLAUDE_CODE_ENABLE_TELEMETRY|COPILOT_OTEL|GEMINI_TELEMETRY'
+     eval "$(swarmwatch env <runtime>)" only affects that shell; or use
+     swarmwatch wrap -- <cli>. Codex reads ~/.codex/config.toml: swarmwatch env codex.
+  3. Right port and protocol? Claude Code and Gemini CLI use gRPC (4317),
+     Copilot CLI and Codex use HTTP (4318). A remote hub also needs the
+     ingest token header (see 401 above).
+  4. Exporters batch: wait for the export interval (Claude Code: 10s
+     metrics, 5s logs), or until the agent exits. Runs assemble after
+     -assemble-debounce (1s); a burst shows within seconds.
+  5. See exactly what a sender sends: stop serve (or use other ports) and
+     capture it raw: swarmwatch record -o capture.jsonl (Ctrl-C to stop).
+     An empty file means nothing reached swarmwatch.
+  6. Data in another database? -db and -data-dir decide which file serve
+     reads; swarmwatch serve prints it at start (db ...).
+  7. Copilot CLI exits before its telemetry starts when its configured
+     default model is unavailable: nothing is sent. Pick an available
+     model and retry. More per runtime: swarmwatch help connect.
+
+WRONG OR MISSING HOST NAME (Hosts page)
+  The OS hostname shows (e.g. MacBook-Air-3): the runtime set host.name
+  itself. Run it through env or wrap with SWARMWATCH_HOST_NAME set, or add
+  an alias on the server (serve -hosts-config, "aliases"). No host at all:
+  the runtime sends none; use env or wrap, or declare the host of the
+  sender's ingest token ("sources"). Two rows for one machine: add an
+  alias. Each row says where its name came from. Host names are display
+  only (see: swarmwatch help agents, HOST NAMES).
+
+STARTS THEN EXITS: "database schema is newer than this binary"
+  A newer swarmwatch wrote this database. Run that version again, or
+  restore a backup made by this version (see: swarmwatch help backup).
+
+STATUS/VERIFY: "cannot reach ..."
+  Nothing listens at -url. Is serve running (systemctl status swarmwatch,
+  docker ps, kubectl get pods)? Use the address serve printed (ui/api ...),
+  -wait 30s right after starting it, and https plus -ca-file for a private CA.
