@@ -18,7 +18,7 @@ Running and deploying swarmwatch is covered in [docs/install.md](docs/install.md
 
 | Tool | Version | Needed for |
 |---|---|---|
-| Go | the `toolchain` line in `go.mod` (go1.27.4; the `go` line, 1.27.0, is the minimum). With the default `GOTOOLCHAIN=auto`, any recent Go downloads it. | everything |
+| Go | the `toolchain` line in `go.mod` (go1.27.5; the `go` line, 1.27.0, is the minimum). With the default `GOTOOLCHAIN=auto`, any recent Go downloads it. | everything |
 | Node.js and npm | 22.22+, 24.15+ or 26+ (the `engines` of the UI's dependencies). CI and the container image use Node 26. | `ui/` |
 | golangci-lint | v2.15.0 (what CI pins). Optional: `make lint` falls back to `go run` at that version. | `make lint`, `make fmt` |
 | Helm | v3 (CI uses v3.22.1) | `make chart-test`, and the chart tests in `go test` (they skip without helm) |
